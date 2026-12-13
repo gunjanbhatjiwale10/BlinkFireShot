@@ -32,15 +32,17 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const phaserRef = useRef<PhaserMountHandle | null>(null);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
-    // Priority 3.3: Prefer CrazyGames SDK systemInfo.device.type when available
+    // Prefer CrazyGames SDK systemInfo.device.type when available
     if (state.platformDeviceType === 'mobile' || state.platformDeviceType === 'tablet') {
       return true;
     }
     if (state.platformDeviceType === 'desktop') {
       return false;
     }
-    if (typeof window === 'undefined') return false;
-    return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    // Standalone fallback: only auto-enable touch controls on touch-primary (no-hover) devices,
+    // avoiding false mobile classification on touchscreen laptops or compact desktop iframes.
+    return window.matchMedia('(pointer: coarse) and (hover: none)').matches;
   });
 
   useEffect(() => {
@@ -177,9 +179,21 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
 
           <button
             type="button"
+            disabled={state.platformMuteAudio}
             onClick={toggleAllAudio}
-            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-            className="p-2 rounded-md bg-slate-900 border border-slate-800 hover:border-slate-600 text-slate-200 cursor-pointer"
+            title={state.platformMuteAudio ? 'Audio muted by CrazyGames platform setting' : undefined}
+            aria-label={
+              state.platformMuteAudio
+                ? 'Audio muted by platform setting'
+                : isMuted
+                ? 'Unmute audio'
+                : 'Mute audio'
+            }
+            className={`p-2 rounded-md bg-slate-900 border border-slate-800 text-slate-200 ${
+              state.platformMuteAudio
+                ? 'opacity-60 cursor-not-allowed'
+                : 'hover:border-slate-600 cursor-pointer'
+            }`}
           >
             {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
           </button>

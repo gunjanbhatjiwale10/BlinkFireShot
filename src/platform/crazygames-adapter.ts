@@ -68,6 +68,7 @@ declare global {
 }
 
 export interface PlatformDataProvider {
+  isCrazyGamesEnvironment(): boolean;
   isDataModuleAvailable(): boolean;
   saveData(key: string, payload: string): Promise<PlatformCloudResult>;
   loadData(key: string): Promise<PlatformCloudResult<string>>;
@@ -90,11 +91,12 @@ export interface PlatformAdapter extends PlatformDataProvider {
 }
 
 /**
- * Section 14 & CrazyGames SDK v3 Remediation Adapter
+ * Section 14 & CrazyGames SDK v3 Release-Hardened Adapter
  * - Loads safely behind an adapter interface; core game runs 100% standalone if SDK is absent or fails.
+ * - Guards loadingStart/loadingStop and gameplayStart/gameplayStop against duplicate or contradictory calls.
  * - Reads initial game.settings.muteAudio and subscribes to subsequent settings changes.
- * - Reads user.systemInfo / user.getSystemInfo() for accurate desktop/mobile/tablet device detection.
- * - Exposes CrazyGames Data Module (guest + logged-in) without ever falsely claiming sync success.
+ * - Reads user.systemInfo / user.getSystemInfo() for desktop/mobile/tablet device classification.
+ * - Exposes CrazyGames Data Module (guest + logged-in) without ever falsely claiming save success.
  * - Contains zero external ad networks, payment flows, or unapproved monetization.
  */
 export class CrazyGamesAdapter implements PlatformAdapter {
@@ -103,6 +105,8 @@ export class CrazyGamesAdapter implements PlatformAdapter {
   private _platformMuteAudio = false;
   private _systemInfo: PlatformSystemInfo = { deviceType: 'unknown' };
   private sdk: CrazyGamesGlobalSDK | null = null;
+  private loadingStarted = false;
+  private loadingStopped = false;
   private gameplayActive = false;
   private onPlatformMuteChange: ((muted: boolean) => void) | null = null;
   private boundSettingsListener: ((settings: CrazyGamesSettings) => void) | null = null;
@@ -188,15 +192,23 @@ export class CrazyGamesAdapter implements PlatformAdapter {
 
       this._environment = this.normalizeEnvironment(this.sdk.environment);
 
-      // 1. Read initial platform muteAudio setting (Priority 1.6)
+      if (this._environment === 'disabled') {
+        this._state = 'unavailable';
+        return this._state;
+      }
+
+      // 1. Read initial platform muteAudio setting
       const initialMute = Boolean(this.sdk.game?.settings?.muteAudio);
       this._platformMuteAudio = initialMute;
       if (this.onPlatformMuteChange) {
         this.onPlatformMuteChange(initialMute);
       }
 
-      // 2. Subscribe to subsequent platform settings changes (Priority 1.6)
-      if (typeof this.sdk.game?.addSettingsChangeListener === 'function') {
+      // 2. Subscribe to subsequent platform settings changes (prevent duplicate listener registration)
+      if (
+        !this.boundSettingsListener &&
+        typeof this.sdk.game?.addSettingsChangeListener === 'function'
+      ) {
         this.boundSettingsListener = (settings: CrazyGamesSettings) => {
           if (typeof settings?.muteAudio === 'boolean') {
             this._platformMuteAudio = settings.muteAudio;
@@ -206,7 +218,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
         this.sdk.game.addSettingsChangeListener(this.boundSettingsListener);
       }
 
-      // 3. Read CrazyGames systemInfo for accurate device-type detection (Priority 3.3)
+      // 3. Read CrazyGames systemInfo for accurate device-type detection
       try {
         let rawInfo: CrazyGamesSystemInfoRaw | undefined = this.sdk.user?.systemInfo;
         if (!rawInfo && typeof this.sdk.user?.getSystemInfo === 'function') {
@@ -217,7 +229,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
         this._systemInfo = { deviceType: 'unknown' };
       }
 
-      this._state = this._environment === 'disabled' ? 'unavailable' : 'ready';
+      this._state = 'ready';
     } catch {
       // Initialization failure must never crash or block standalone gameplay
       this._state = 'failed';
@@ -226,9 +238,19 @@ export class CrazyGamesAdapter implements PlatformAdapter {
     return this._state;
   }
 
+  /**
+   * True when running in an active CrazyGames SDK environment ('crazygames' or QA 'local').
+   * False in standalone browsers, disabled SDK environments, or when SDK init failed.
+   */
+  public isCrazyGamesEnvironment(): boolean {
+    return (
+      this._state === 'ready' &&
+      (this._environment === 'crazygames' || this._environment === 'local')
+    );
+  }
+
   public isDataModuleAvailable(): boolean {
-    if (this._state !== 'ready') return false;
-    if (this._environment !== 'crazygames' && this._environment !== 'local') return false;
+    if (!this.isCrazyGamesEnvironment()) return false;
     return (
       typeof this.sdk?.data?.getItem === 'function' &&
       typeof this.sdk?.data?.setItem === 'function'
@@ -236,7 +258,9 @@ export class CrazyGamesAdapter implements PlatformAdapter {
   }
 
   public notifyLoadingStart(): void {
-    if (this._state !== 'ready' && this._state !== 'initializing') return;
+    if (this.loadingStarted || this.loadingStopped) return;
+    if (this._state !== 'ready') return;
+    this.loadingStarted = true;
     try {
       this.sdk?.game?.loadingStart?.();
     } catch {
@@ -245,7 +269,11 @@ export class CrazyGamesAdapter implements PlatformAdapter {
   }
 
   public notifyLoadingStop(): void {
+    if (this.loadingStopped) return;
     if (this._state !== 'ready') return;
+    // Never emit loadingStop unless loadingStart was issued cleanly
+    if (!this.loadingStarted) return;
+    this.loadingStopped = true;
     try {
       this.sdk?.game?.loadingStop?.();
     } catch {
@@ -286,7 +314,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
 
   public async saveData(key: string, payload: string): Promise<PlatformCloudResult> {
     if (!this.isDataModuleAvailable()) {
-      return { supported: false, confirmed: false };
+      return { supported: false, confirmed: false, error: 'CrazyGames Data Module unavailable' };
     }
     try {
       await Promise.resolve(this.sdk!.data!.setItem!(key, payload));
@@ -302,7 +330,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
 
   public async loadData(key: string): Promise<PlatformCloudResult<string>> {
     if (!this.isDataModuleAvailable()) {
-      return { supported: false, confirmed: false };
+      return { supported: false, confirmed: false, error: 'CrazyGames Data Module unavailable' };
     }
     try {
       const value = await Promise.resolve(this.sdk!.data!.getItem!(key));
@@ -322,7 +350,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
 
   public async removeData(key: string): Promise<PlatformCloudResult> {
     if (!this.isDataModuleAvailable() || typeof this.sdk?.data?.removeItem !== 'function') {
-      return { supported: false, confirmed: false };
+      return { supported: false, confirmed: false, error: 'CrazyGames Data Module unavailable' };
     }
     try {
       await Promise.resolve(this.sdk.data.removeItem(key));

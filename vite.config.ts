@@ -8,6 +8,9 @@ export default defineConfig(() => {
   const rootDir = import.meta.dirname;
   return {
     base: './',
+    // All runtime textures and Web Audio SFX are generated in-bundle; disable copying
+    // non-runtime documentation files from public/ into production dist/.
+    publicDir: false as const,
     plugins: [
       react(),
       tailwindcss(),

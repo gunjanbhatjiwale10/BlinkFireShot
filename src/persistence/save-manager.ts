@@ -1,5 +1,4 @@
-import type { ModeId, SaveDataV1, WeaponId } from '../config/types';
-import { ACHIEVEMENTS } from '../data/achievements';
+import type { SaveDataV1 } from '../config/types';
 import { MODES } from '../data/modes';
 import type { PlatformDataProvider } from '../platform/crazygames-adapter';
 import { migrateSaveData } from './migrations';
@@ -9,11 +8,14 @@ export const PRIMARY_SAVE_KEY = 'blinkfireshot_save_v1_primary';
 export const BACKUP_SAVE_KEY = 'blinkfireshot_save_v1_backup';
 export const PLATFORM_DATA_KEY = 'blinkfireshot_save_v1';
 
+export type PersistenceMode = 'standalone' | 'crazygames';
+
 export type SaveStorageStatus =
-  | 'local-only'
+  | 'standalone-local'
+  | 'standalone-memory-only'
   | 'crazygames-confirmed'
-  | 'crazygames-failed-local-fallback'
-  | 'memory-only';
+  | 'crazygames-migrated'
+  | 'crazygames-error-memory-only';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -23,8 +25,10 @@ export interface StorageLike {
 
 export interface SaveLoadOutcome {
   data: SaveDataV1;
-  source: 'primary' | 'backup' | 'platform' | 'merged' | 'fresh';
+  mode: PersistenceMode;
+  source: 'primary' | 'backup' | 'platform' | 'migrated-legacy' | 'fresh';
   recoveredFromBackup: boolean;
+  migratedLegacySave: boolean;
   storageAvailable: boolean;
   storageStatus: SaveStorageStatus;
   platformConfirmed: boolean;
@@ -33,175 +37,60 @@ export interface SaveLoadOutcome {
 
 export interface SaveWriteOutcome {
   success: boolean;
+  mode: PersistenceMode;
   localSaved: boolean;
   platformConfirmed: boolean;
   storageStatus: SaveStorageStatus;
   warning?: string;
 }
 
-function getProgressionWeight(save: SaveDataV1): number {
+export interface SaveResetOutcome {
+  data: SaveDataV1;
+  success: boolean;
+  mode: PersistenceMode;
+  localSaved: boolean;
+  platformConfirmed: boolean;
+  storageStatus: SaveStorageStatus;
+  warning?: string;
+}
+
+function hasMeaningfulProgress(save: SaveDataV1): boolean {
   const totalCleared = MODES.reduce(
     (sum, m) => sum + Object.keys(save.modes[m.modeId].completedLevels).length,
     0
   );
   return (
-    totalCleared * 10000 +
-    save.highestGlobalLevelCompleted * 500 +
-    save.unlockedWeapons.length * 250 +
-    save.lifetimeStats.totalScore
+    totalCleared > 0 ||
+    save.highestGlobalLevelCompleted > 0 ||
+    save.unlockedWeapons.length > 1 ||
+    save.lifetimeStats.totalScore > 0 ||
+    save.lifetimeStats.totalShotsFired > 0
   );
 }
 
 /**
- * Safe, non-destructive conflict resolution between local browser save and CrazyGames Data Module save.
- * Never drops unlocked weapons, cleared levels, personal best scores, or unlocked achievements.
- */
-export function reconcileSaves(localSave: SaveDataV1, platformSave: SaveDataV1): SaveDataV1 {
-  const localWeight = getProgressionWeight(localSave);
-  const platformWeight = getProgressionWeight(platformSave);
-  const localTs = Date.parse(localSave.savedAt) || 0;
-  const platformTs = Date.parse(platformSave.savedAt) || 0;
-
-  // Prefer settings & active weapon from the newer or higher-progress record
-  const primary =
-    platformWeight > localWeight
-      ? platformSave
-      : localWeight > platformWeight
-      ? localSave
-      : platformTs >= localTs
-      ? platformSave
-      : localSave;
-
-  const unlockedWeapons = Array.from(
-    new Set<WeaponId>([...localSave.unlockedWeapons, ...platformSave.unlockedWeapons])
-  );
-  const selectedWeapon: WeaponId = unlockedWeapons.includes(primary.selectedWeapon)
-    ? primary.selectedWeapon
-    : 'basic-rifle';
-
-  const modes = {} as SaveDataV1['modes'];
-  for (const mode of MODES) {
-    const id: ModeId = mode.modeId;
-    const lm = localSave.modes[id];
-    const pm = platformSave.modes[id];
-
-    const completedLevels: SaveDataV1['modes'][ModeId]['completedLevels'] = {};
-    const allLevelKeys = new Set<number>([
-      ...Object.keys(lm.completedLevels).map(Number),
-      ...Object.keys(pm.completedLevels).map(Number),
-    ]);
-    for (const lvl of allLevelKeys) {
-      const lr = lm.completedLevels[lvl];
-      const pr = pm.completedLevels[lvl];
-      if (lr && pr) {
-        completedLevels[lvl] = {
-          bestScore: Math.max(lr.bestScore, pr.bestScore),
-          bestAccuracy: Math.max(lr.bestAccuracy, pr.bestAccuracy),
-          completions: Math.max(lr.completions, pr.completions),
-        };
-      } else if (lr || pr) {
-        completedLevels[lvl] = { ...(lr ?? pr)! };
-      }
-    }
-
-    modes[id] = {
-      highestUnlockedLevel: Math.max(lm.highestUnlockedLevel, pm.highestUnlockedLevel),
-      completedLevels,
-      stats: {
-        gamesPlayed: Math.max(lm.stats.gamesPlayed, pm.stats.gamesPlayed),
-        levelsCompleted: Object.keys(completedLevels).length,
-        totalScore: Math.max(lm.stats.totalScore, pm.stats.totalScore),
-        totalHits: Math.max(lm.stats.totalHits, pm.stats.totalHits),
-        totalShots: Math.max(lm.stats.totalShots, pm.stats.totalShots),
-        totalGrenadesUsed: Math.max(lm.stats.totalGrenadesUsed, pm.stats.totalGrenadesUsed),
-        totalGrenadeTargets: Math.max(lm.stats.totalGrenadeTargets, pm.stats.totalGrenadeTargets),
-        bestStreak: Math.max(lm.stats.bestStreak, pm.stats.bestStreak),
-      },
-    };
-  }
-
-  const achievements: SaveDataV1['achievements'] = {};
-  for (const ach of ACHIEVEMENTS) {
-    const la = localSave.achievements[ach.id] ?? { unlocked: false, progress: 0 };
-    const pa = platformSave.achievements[ach.id] ?? { unlocked: false, progress: 0 };
-    achievements[ach.id] = {
-      unlocked: la.unlocked || pa.unlocked,
-      unlockedAt: la.unlockedAt ?? pa.unlockedAt,
-      progress: Math.max(la.progress, pa.progress),
-    };
-  }
-
-  const base: Omit<SaveDataV1, 'checksum'> = {
-    schemaVersion: 1,
-    savedAt: new Date(Math.max(localTs, platformTs, Date.now())).toISOString(),
-    selectedWeapon,
-    unlockedWeapons,
-    highestGlobalLevelCompleted: Math.max(
-      localSave.highestGlobalLevelCompleted,
-      platformSave.highestGlobalLevelCompleted
-    ),
-    modes,
-    achievements,
-    lifetimeStats: {
-      totalScore: Math.max(localSave.lifetimeStats.totalScore, platformSave.lifetimeStats.totalScore),
-      totalShotsFired: Math.max(
-        localSave.lifetimeStats.totalShotsFired,
-        platformSave.lifetimeStats.totalShotsFired
-      ),
-      totalIndividualHits: Math.max(
-        localSave.lifetimeStats.totalIndividualHits,
-        platformSave.lifetimeStats.totalIndividualHits
-      ),
-      totalMisses: Math.max(localSave.lifetimeStats.totalMisses, platformSave.lifetimeStats.totalMisses),
-      totalTargetsDestroyed: Math.max(
-        localSave.lifetimeStats.totalTargetsDestroyed,
-        platformSave.lifetimeStats.totalTargetsDestroyed
-      ),
-      totalTargetsEscaped: Math.max(
-        localSave.lifetimeStats.totalTargetsEscaped,
-        platformSave.lifetimeStats.totalTargetsEscaped
-      ),
-      totalGrenadesUsed: Math.max(
-        localSave.lifetimeStats.totalGrenadesUsed,
-        platformSave.lifetimeStats.totalGrenadesUsed
-      ),
-      totalGrenadeTargetsAffected: Math.max(
-        localSave.lifetimeStats.totalGrenadeTargetsAffected,
-        platformSave.lifetimeStats.totalGrenadeTargetsAffected
-      ),
-      perfectRounds: Math.max(
-        localSave.lifetimeStats.perfectRounds,
-        platformSave.lifetimeStats.perfectRounds
-      ),
-      bestStreak: Math.max(localSave.lifetimeStats.bestStreak, platformSave.lifetimeStats.bestStreak),
-      bestAccuracy: Math.max(
-        localSave.lifetimeStats.bestAccuracy,
-        platformSave.lifetimeStats.bestAccuracy
-      ),
-      playTimeSec: Math.max(localSave.lifetimeStats.playTimeSec, platformSave.lifetimeStats.playTimeSec),
-    },
-    settings: { ...primary.settings },
-  };
-
-  return {
-    ...base,
-    checksum: computeSaveChecksum(base),
-  };
-}
-
-/**
- * Section 13 & Priority 2 — Versioned Local Persistence + CrazyGames Data Module Sync
- * - Uses CrazyGames Data Module (guest & logged-in) when running on CrazyGames.
- * - Retains LocalStorage primary + last-known-good backup for standalone fallback and recovery.
- * - Safely migrates & reconciles conflicts without losing existing player progression.
- * - Never claims cloud-save success unless the platform Data Module explicitly confirms it.
+ * Section 13 & Priority 1 — Strictly Separated Persistence Architecture
+ *
+ * A. Standalone environment ('standalone'):
+ *    - Browser LocalStorage is authoritative.
+ *    - Preserves primary save, last-known-good backup, checksum validation,
+ *      save migrations, corruption recovery, and non-destructive failure handling.
+ *
+ * B. CrazyGames environment ('crazygames'):
+ *    - CrazyGames Data Module is the SOLE authoritative save store (guest & logged-in).
+ *    - Performs NO routine parallel LocalStorage writes.
+ *    - Performs NO reconciliation of stale LocalStorage against an existing authoritative platform save.
+ *    - Performs controlled one-time migration ONLY if no platform save exists and a valid legacy local save has progress.
+ *    - If Data Module read/write fails, keeps session functional in memory with a clear warning,
+ *      never claims progress is saved, and never silently creates a competing LocalStorage store.
  */
 export class SaveManager {
   private storage: StorageLike | null;
   private platformProvider: PlatformDataProvider | null = null;
+  private activeMode: PersistenceMode = 'standalone';
   private lastKnownGood: SaveDataV1 | null = null;
   private lastWarning: string | null = null;
-  private lastStorageStatus: SaveStorageStatus = 'local-only';
+  private lastStorageStatus: SaveStorageStatus = 'standalone-local';
 
   constructor(storage?: StorageLike | null, platformProvider?: PlatformDataProvider | null) {
     if (storage !== undefined) {
@@ -216,8 +105,16 @@ export class SaveManager {
     this.platformProvider = provider;
   }
 
+  public getPersistenceMode(): PersistenceMode {
+    return this.activeMode;
+  }
+
   public getStorageStatus(): SaveStorageStatus {
     return this.lastStorageStatus;
+  }
+
+  public getLastWarning(): string | null {
+    return this.lastWarning;
   }
 
   private resolveBrowserStorage(): StorageLike | null {
@@ -234,24 +131,214 @@ export class SaveManager {
     return null;
   }
 
-  public getLastWarning(): string | null {
-    return this.lastWarning;
+  /**
+   * Authoritative startup persistence loader.
+   * Call AFTER CrazyGames SDK initialization has settled so the persistence environment is known.
+   */
+  public async initializePersistence(
+    mode: PersistenceMode,
+    provider?: PlatformDataProvider | null
+  ): Promise<SaveLoadOutcome> {
+    this.activeMode = mode;
+    if (provider !== undefined) {
+      this.platformProvider = provider;
+    }
+
+    if (mode === 'standalone') {
+      return this.load();
+    }
+
+    // CrazyGames authoritative environment
+    return this.loadCrazyGamesAuthoritative();
   }
 
-  /** Synchronous local load with backup recovery (standalone + pre-SDK bootstrap) */
+  /**
+   * Controlled CrazyGames Data Module initialization & one-time legacy migration.
+   * Never reconciles stale LocalStorage against an existing authoritative platform save.
+   * Never falls back to writing LocalStorage if the Data Module is unavailable or fails.
+   */
+  private async loadCrazyGamesAuthoritative(): Promise<SaveLoadOutcome> {
+    if (!this.platformProvider || !this.platformProvider.isDataModuleAvailable()) {
+      const warn =
+        'CrazyGames Data Module is unavailable. Gameplay remains active in session memory only; progress is not being saved.';
+      this.lastWarning = warn;
+      this.lastStorageStatus = 'crazygames-error-memory-only';
+      const fresh = this.lastKnownGood ?? createFreshSaveData();
+      this.lastKnownGood = fresh;
+      return {
+        data: fresh,
+        mode: 'crazygames',
+        source: 'fresh',
+        recoveredFromBackup: false,
+        migratedLegacySave: false,
+        storageAvailable: false,
+        storageStatus: 'crazygames-error-memory-only',
+        platformConfirmed: false,
+        warning: warn,
+      };
+    }
+
+    // Step 3: Read the authoritative platform save
+    const platformRes = await this.platformProvider.loadData(PLATFORM_DATA_KEY);
+    if (!platformRes.confirmed) {
+      const warn =
+        'Could not load save data from CrazyGames Data Module. Gameplay continues in session memory only; progress is not saved.';
+      this.lastWarning = warn;
+      this.lastStorageStatus = 'crazygames-error-memory-only';
+      const fallback = this.lastKnownGood ?? createFreshSaveData();
+      this.lastKnownGood = fallback;
+      return {
+        data: fallback,
+        mode: 'crazygames',
+        source: 'fresh',
+        recoveredFromBackup: false,
+        migratedLegacySave: false,
+        storageAvailable: false,
+        storageStatus: 'crazygames-error-memory-only',
+        platformConfirmed: false,
+        warning: warn,
+      };
+    }
+
+    // Step 4: If a valid platform save exists, load it as authoritative (NEVER overwrite or reconcile with stale LocalStorage)
+    const parsedPlatform = platformRes.data ? this.tryParseAndMigrate(platformRes.data) : null;
+    if (parsedPlatform) {
+      this.lastKnownGood = parsedPlatform;
+      this.lastWarning = null;
+      this.lastStorageStatus = 'crazygames-confirmed';
+      return {
+        data: parsedPlatform,
+        mode: 'crazygames',
+        source: 'platform',
+        recoveredFromBackup: false,
+        migratedLegacySave: false,
+        storageAvailable: true,
+        storageStatus: 'crazygames-confirmed',
+        platformConfirmed: true,
+      };
+    }
+
+    // Step 5: No valid platform save exists -> inspect read-only for valid legacy standalone save
+    const legacySave = this.inspectLegacyStandaloneSaveReadOnly();
+    if (legacySave && hasMeaningfulProgress(legacySave)) {
+      // Step 6 & 7: Migrate legacy progress once into platform Data Module & confirm write before reporting success
+      const signedLegacy = this.signSave(legacySave);
+      const writeRes = await this.platformProvider.saveData(
+        PLATFORM_DATA_KEY,
+        JSON.stringify(signedLegacy)
+      );
+
+      this.lastKnownGood = signedLegacy;
+      if (writeRes.confirmed) {
+        this.lastWarning = null;
+        this.lastStorageStatus = 'crazygames-migrated';
+        return {
+          data: signedLegacy,
+          mode: 'crazygames',
+          source: 'migrated-legacy',
+          recoveredFromBackup: false,
+          migratedLegacySave: true,
+          storageAvailable: true,
+          storageStatus: 'crazygames-migrated',
+          platformConfirmed: true,
+        };
+      }
+
+      const warn =
+        'Found legacy local progress, but migrating it to CrazyGames Data Module failed. Progress is active in session memory only and is not saved to CrazyGames.';
+      this.lastWarning = warn;
+      this.lastStorageStatus = 'crazygames-error-memory-only';
+      return {
+        data: signedLegacy,
+        mode: 'crazygames',
+        source: 'fresh',
+        recoveredFromBackup: false,
+        migratedLegacySave: false,
+        storageAvailable: false,
+        storageStatus: 'crazygames-error-memory-only',
+        platformConfirmed: false,
+        warning: warn,
+      };
+    }
+
+    // Step 8: No platform save and no legacy save -> create a fresh save in the platform store
+    const fresh = createFreshSaveData();
+    const initWrite = await this.platformProvider.saveData(
+      PLATFORM_DATA_KEY,
+      JSON.stringify(fresh)
+    );
+    this.lastKnownGood = fresh;
+
+    if (initWrite.confirmed) {
+      this.lastWarning = null;
+      this.lastStorageStatus = 'crazygames-confirmed';
+      return {
+        data: fresh,
+        mode: 'crazygames',
+        source: 'fresh',
+        recoveredFromBackup: false,
+        migratedLegacySave: false,
+        storageAvailable: true,
+        storageStatus: 'crazygames-confirmed',
+        platformConfirmed: true,
+      };
+    }
+
+    const warn =
+      'Unable to initialize save data in CrazyGames Data Module. Gameplay continues in session memory only; progress is not saved.';
+    this.lastWarning = warn;
+    this.lastStorageStatus = 'crazygames-error-memory-only';
+    return {
+      data: fresh,
+      mode: 'crazygames',
+      source: 'fresh',
+      recoveredFromBackup: false,
+      migratedLegacySave: false,
+      storageAvailable: false,
+      storageStatus: 'crazygames-error-memory-only',
+      platformConfirmed: false,
+      warning: warn,
+    };
+  }
+
+  /** Read-only check of browser LocalStorage for one-time legacy standalone migration */
+  private inspectLegacyStandaloneSaveReadOnly(): SaveDataV1 | null {
+    if (!this.storage) return null;
+    try {
+      const primaryRaw = this.storage.getItem(PRIMARY_SAVE_KEY);
+      if (primaryRaw) {
+        const parsed = this.tryParseAndMigrate(primaryRaw);
+        if (parsed) return parsed;
+      }
+      const backupRaw = this.storage.getItem(BACKUP_SAVE_KEY);
+      if (backupRaw) {
+        const parsed = this.tryParseAndMigrate(backupRaw);
+        if (parsed) return parsed;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  /** Standalone LocalStorage load with backup recovery, migrations, and corruption protection */
   public load(): SaveLoadOutcome {
+    this.activeMode = 'standalone';
+
     if (!this.storage) {
       this.lastWarning =
         'Browser storage is unavailable (private browsing or restricted). Progress will remain active for this session only.';
-      this.lastStorageStatus = 'memory-only';
+      this.lastStorageStatus = 'standalone-memory-only';
       const fresh = createFreshSaveData();
       this.lastKnownGood = fresh;
       return {
         data: fresh,
+        mode: 'standalone',
         source: 'fresh',
         recoveredFromBackup: false,
+        migratedLegacySave: false,
         storageAvailable: false,
-        storageStatus: 'memory-only',
+        storageStatus: 'standalone-memory-only',
         platformConfirmed: false,
         warning: this.lastWarning,
       };
@@ -270,15 +357,17 @@ export class SaveManager {
 
     if (readError) {
       this.lastWarning =
-        'Temporary storage read error. Preserving existing storage without overwriting.';
-      this.lastStorageStatus = 'memory-only';
+        'Temporary browser storage read error. Existing save data was not overwritten.';
+      this.lastStorageStatus = 'standalone-memory-only';
       const fallback = this.lastKnownGood ?? createFreshSaveData();
       return {
         data: fallback,
+        mode: 'standalone',
         source: 'fresh',
         recoveredFromBackup: false,
+        migratedLegacySave: false,
         storageAvailable: false,
-        storageStatus: 'memory-only',
+        storageStatus: 'standalone-memory-only',
         platformConfirmed: false,
         warning: this.lastWarning,
       };
@@ -289,13 +378,15 @@ export class SaveManager {
       if (parsedPrimary) {
         this.lastKnownGood = parsedPrimary;
         this.lastWarning = null;
-        this.lastStorageStatus = 'local-only';
+        this.lastStorageStatus = 'standalone-local';
         return {
           data: parsedPrimary,
+          mode: 'standalone',
           source: 'primary',
           recoveredFromBackup: false,
+          migratedLegacySave: false,
           storageAvailable: true,
-          storageStatus: 'local-only',
+          storageStatus: 'standalone-local',
           platformConfirmed: false,
         };
       }
@@ -308,7 +399,7 @@ export class SaveManager {
         this.lastKnownGood = parsedBackup;
         this.lastWarning =
           'Primary save file was corrupted and restored automatically from your last-known-good backup.';
-        this.lastStorageStatus = 'local-only';
+        this.lastStorageStatus = 'standalone-local';
         try {
           this.storage.setItem(PRIMARY_SAVE_KEY, JSON.stringify(parsedBackup));
         } catch {
@@ -316,10 +407,12 @@ export class SaveManager {
         }
         return {
           data: parsedBackup,
+          mode: 'standalone',
           source: 'backup',
           recoveredFromBackup: true,
+          migratedLegacySave: false,
           storageAvailable: true,
-          storageStatus: 'local-only',
+          storageStatus: 'standalone-local',
           platformConfirmed: false,
           warning: this.lastWarning,
         };
@@ -328,7 +421,7 @@ export class SaveManager {
 
     const fresh = createFreshSaveData();
     this.lastKnownGood = fresh;
-    this.lastStorageStatus = 'local-only';
+    this.lastStorageStatus = 'standalone-local';
     if (primaryRaw || backupRaw) {
       this.lastWarning =
         'Saved data could not be validated. Started a clean session without erasing raw backup records.';
@@ -337,109 +430,91 @@ export class SaveManager {
     }
     return {
       data: fresh,
+      mode: 'standalone',
       source: 'fresh',
       recoveredFromBackup: false,
+      migratedLegacySave: false,
       storageAvailable: true,
-      storageStatus: 'local-only',
+      storageStatus: 'standalone-local',
       platformConfirmed: false,
       warning: this.lastWarning ?? undefined,
     };
   }
 
   /**
-   * Async load integrating CrazyGames Data Module (guest & logged-in) with LocalStorage fallback
-   * and non-destructive conflict reconciliation.
+   * Authoritative write for the currently active persistence environment.
+   * - Standalone: writes primary + last-known-good backup to LocalStorage.
+   * - CrazyGames: writes ONLY to CrazyGames Data Module (NO parallel LocalStorage write, NO LocalStorage fallback).
    */
-  public async loadWithPlatformSync(): Promise<SaveLoadOutcome> {
-    const localOutcome = this.load();
-
-    if (!this.platformProvider || !this.platformProvider.isDataModuleAvailable()) {
-      return localOutcome;
+  public async saveActive(data: SaveDataV1): Promise<SaveWriteOutcome> {
+    if (this.activeMode === 'standalone') {
+      return this.save(data);
     }
 
-    const platformRes = await this.platformProvider.loadData(PLATFORM_DATA_KEY);
-    if (!platformRes.confirmed) {
+    const signed = this.signSave(data);
+    this.lastKnownGood = signed;
+
+    if (!this.platformProvider || !this.platformProvider.isDataModuleAvailable()) {
       const warn =
-        'CrazyGames Data Module could not be reached. Using local browser save without cloud sync.';
+        'CrazyGames Data Module is unavailable. Progress is held in session memory only and has NOT been saved.';
       this.lastWarning = warn;
-      this.lastStorageStatus = 'crazygames-failed-local-fallback';
+      this.lastStorageStatus = 'crazygames-error-memory-only';
       return {
-        ...localOutcome,
-        storageStatus: 'crazygames-failed-local-fallback',
+        success: false,
+        mode: 'crazygames',
+        localSaved: false,
         platformConfirmed: false,
+        storageStatus: 'crazygames-error-memory-only',
         warning: warn,
       };
     }
 
-    const parsedPlatform = platformRes.data
-      ? this.tryParseAndMigrate(platformRes.data)
-      : null;
+    const platformRes = await this.platformProvider.saveData(
+      PLATFORM_DATA_KEY,
+      JSON.stringify(signed)
+    );
 
-    if (!parsedPlatform) {
-      // No valid save stored on CrazyGames yet
-      if (localOutcome.source !== 'fresh' && getProgressionWeight(localOutcome.data) > 0) {
-        // Migrate existing local progression up to CrazyGames Data Module safely
-        const pushRes = await this.saveWithPlatformSync(localOutcome.data);
-        return {
-          ...localOutcome,
-          storageStatus: pushRes.storageStatus,
-          platformConfirmed: pushRes.platformConfirmed,
-          warning: pushRes.warning,
-        };
-      }
-      this.lastStorageStatus = 'crazygames-confirmed';
-      this.lastWarning = localOutcome.warning ?? null;
-      return {
-        ...localOutcome,
-        storageStatus: 'crazygames-confirmed',
-        platformConfirmed: true,
-      };
-    }
-
-    // Platform save exists!
-    if (localOutcome.source === 'fresh') {
-      this.save(parsedPlatform);
-      this.lastKnownGood = parsedPlatform;
-      this.lastStorageStatus = 'crazygames-confirmed';
+    if (platformRes.confirmed) {
       this.lastWarning = null;
+      this.lastStorageStatus = 'crazygames-confirmed';
       return {
-        data: parsedPlatform,
-        source: 'platform',
-        recoveredFromBackup: false,
-        storageAvailable: localOutcome.storageAvailable,
-        storageStatus: 'crazygames-confirmed',
+        success: true,
+        mode: 'crazygames',
+        localSaved: false,
         platformConfirmed: true,
+        storageStatus: 'crazygames-confirmed',
       };
     }
 
-    // Both local and platform saves exist -> non-destructive reconciliation
-    const merged = reconcileSaves(localOutcome.data, parsedPlatform);
-    const syncRes = await this.saveWithPlatformSync(merged);
+    const warn =
+      'Failed to save progress to CrazyGames Data Module. Gameplay continues in session memory only; your latest progress is not saved.';
+    this.lastWarning = warn;
+    this.lastStorageStatus = 'crazygames-error-memory-only';
     return {
-      data: merged,
-      source: 'merged',
-      recoveredFromBackup: localOutcome.recoveredFromBackup,
-      storageAvailable: localOutcome.storageAvailable,
-      storageStatus: syncRes.storageStatus,
-      platformConfirmed: syncRes.platformConfirmed,
-      warning: syncRes.warning,
+      success: false,
+      mode: 'crazygames',
+      localSaved: false,
+      platformConfirmed: false,
+      storageStatus: 'crazygames-error-memory-only',
+      warning: warn,
     };
   }
 
-  /** Synchronous local write with atomic-style backup preservation */
+  /** Synchronous standalone LocalStorage write with atomic-style backup preservation */
   public save(data: SaveDataV1): SaveWriteOutcome {
     const signed = this.signSave(data);
 
     if (!this.storage) {
       this.lastWarning =
         'Local storage is unavailable. Progress cannot persist after closing this tab.';
-      this.lastStorageStatus = 'memory-only';
+      this.lastStorageStatus = 'standalone-memory-only';
       this.lastKnownGood = signed;
       return {
         success: false,
+        mode: 'standalone',
         localSaved: false,
         platformConfirmed: false,
-        storageStatus: 'memory-only',
+        storageStatus: 'standalone-memory-only',
         warning: this.lastWarning,
       };
     }
@@ -459,89 +534,151 @@ export class SaveManager {
 
       this.lastKnownGood = signed;
       this.lastWarning = null;
-      this.lastStorageStatus = 'local-only';
+      this.lastStorageStatus = 'standalone-local';
       return {
         success: true,
+        mode: 'standalone',
         localSaved: true,
         platformConfirmed: false,
-        storageStatus: 'local-only',
+        storageStatus: 'standalone-local',
       };
     } catch {
       this.lastWarning =
-        'Unable to write save data (storage quota exceeded or restricted). Gameplay continues safely.';
-      this.lastStorageStatus = 'memory-only';
+        'Unable to write save data (storage quota exceeded or restricted). Gameplay continues in session memory.';
+      this.lastStorageStatus = 'standalone-memory-only';
       return {
         success: false,
+        mode: 'standalone',
         localSaved: false,
         platformConfirmed: false,
-        storageStatus: 'memory-only',
+        storageStatus: 'standalone-memory-only',
         warning: this.lastWarning,
       };
     }
   }
 
   /**
-   * Async write that persists to LocalStorage AND CrazyGames Data Module when available.
-   * Never claims cloud-save confirmation unless CrazyGames Data Module explicitly confirms success.
+   * Authoritative Reset All Progress:
+   * - Persists fresh save into the current authoritative store before reporting success.
+   * - Clears backup / legacy standalone keys so deleted progress cannot resurrect on reload.
+   * - Reports storage failures honestly without claiming reset was persisted.
    */
-  public async saveWithPlatformSync(data: SaveDataV1): Promise<SaveWriteOutcome> {
-    const signed = this.signSave(data);
-    const localResult = this.save(signed);
-
-    if (!this.platformProvider || !this.platformProvider.isDataModuleAvailable()) {
-      return localResult;
-    }
-
-    const serialized = JSON.stringify(signed);
-    const platformRes = await this.platformProvider.saveData(PLATFORM_DATA_KEY, serialized);
-
-    if (platformRes.confirmed) {
-      this.lastStorageStatus = 'crazygames-confirmed';
-      this.lastWarning = null;
-      return {
-        success: true,
-        localSaved: localResult.localSaved,
-        platformConfirmed: true,
-        storageStatus: 'crazygames-confirmed',
-      };
-    }
-
-    const warn = localResult.localSaved
-      ? 'Platform data save failed; your progress was preserved locally in browser storage.'
-      : 'Both platform and local storage writes failed. Progress remains active for this session.';
-    this.lastWarning = warn;
-    this.lastStorageStatus = localResult.localSaved
-      ? 'crazygames-failed-local-fallback'
-      : 'memory-only';
-
-    return {
-      success: localResult.localSaved,
-      localSaved: localResult.localSaved,
-      platformConfirmed: false,
-      storageStatus: this.lastStorageStatus,
-      warning: warn,
-    };
-  }
-
-  public resetAllProgress(): SaveDataV1 {
+  public async resetActive(): Promise<SaveResetOutcome> {
     const fresh = createFreshSaveData();
-    if (this.storage) {
+
+    if (this.activeMode === 'standalone') {
+      if (!this.storage) {
+        const warn =
+          'Browser storage is unavailable. Active session was reset in memory, but persistent storage could not be updated.';
+        this.lastKnownGood = fresh;
+        this.lastWarning = warn;
+        this.lastStorageStatus = 'standalone-memory-only';
+        return {
+          data: fresh,
+          success: false,
+          mode: 'standalone',
+          localSaved: false,
+          platformConfirmed: false,
+          storageStatus: 'standalone-memory-only',
+          warning: warn,
+        };
+      }
+
       try {
         const serialized = JSON.stringify(fresh);
         this.storage.setItem(PRIMARY_SAVE_KEY, serialized);
         this.storage.setItem(BACKUP_SAVE_KEY, serialized);
+        this.lastKnownGood = fresh;
+        this.lastWarning = null;
+        this.lastStorageStatus = 'standalone-local';
+        return {
+          data: fresh,
+          success: true,
+          mode: 'standalone',
+          localSaved: true,
+          platformConfirmed: false,
+          storageStatus: 'standalone-local',
+        };
       } catch {
-        this.lastWarning = 'Storage reset encountered a write restriction.';
+        const warn =
+          'Could not persist progress reset to browser storage. Active session was reset in memory only.';
+        this.lastKnownGood = fresh;
+        this.lastWarning = warn;
+        this.lastStorageStatus = 'standalone-memory-only';
+        return {
+          data: fresh,
+          success: false,
+          mode: 'standalone',
+          localSaved: false,
+          platformConfirmed: false,
+          storageStatus: 'standalone-memory-only',
+          warning: warn,
+        };
       }
     }
+
+    // CrazyGames authoritative reset
+    if (!this.platformProvider || !this.platformProvider.isDataModuleAvailable()) {
+      const warn =
+        'CrazyGames Data Module is unavailable. Progress could not be reset in CrazyGames storage.';
+      this.lastWarning = warn;
+      this.lastStorageStatus = 'crazygames-error-memory-only';
+      return {
+        data: fresh,
+        success: false,
+        mode: 'crazygames',
+        localSaved: false,
+        platformConfirmed: false,
+        storageStatus: 'crazygames-error-memory-only',
+        warning: warn,
+      };
+    }
+
+    const platformRes = await this.platformProvider.saveData(
+      PLATFORM_DATA_KEY,
+      JSON.stringify(fresh)
+    );
+
+    if (!platformRes.confirmed) {
+      const warn =
+        'Failed to persist reset to CrazyGames Data Module. Previous platform save may still exist on reload.';
+      this.lastWarning = warn;
+      this.lastStorageStatus = 'crazygames-error-memory-only';
+      return {
+        data: fresh,
+        success: false,
+        mode: 'crazygames',
+        localSaved: false,
+        platformConfirmed: false,
+        storageStatus: 'crazygames-error-memory-only',
+        warning: warn,
+      };
+    }
+
+    // Remove any stale legacy standalone keys so deleted progress can never re-migrate
+    this.clearLegacyStandaloneKeysBestEffort();
+
     this.lastKnownGood = fresh;
-    return fresh;
+    this.lastWarning = null;
+    this.lastStorageStatus = 'crazygames-confirmed';
+    return {
+      data: fresh,
+      success: true,
+      mode: 'crazygames',
+      localSaved: false,
+      platformConfirmed: true,
+      storageStatus: 'crazygames-confirmed',
+    };
   }
 
-  public async resetAllProgressWithPlatformSync(): Promise<{ data: SaveDataV1; outcome: SaveWriteOutcome }> {
-    const fresh = this.resetAllProgress();
-    const outcome = await this.saveWithPlatformSync(fresh);
-    return { data: fresh, outcome };
+  private clearLegacyStandaloneKeysBestEffort(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.removeItem(PRIMARY_SAVE_KEY);
+      this.storage.removeItem(BACKUP_SAVE_KEY);
+    } catch {
+      // Non-fatal
+    }
   }
 
   private signSave(data: SaveDataV1): SaveDataV1 {

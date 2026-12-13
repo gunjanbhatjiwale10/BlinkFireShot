@@ -7,15 +7,40 @@ interface SettingsScreenProps {
 }
 
 const STORAGE_STATUS_LABELS: Record<AppStateSnapshot['saveStorageStatus'], string> = {
-  'crazygames-confirmed': 'CrazyGames Data Module (Confirmed) + Local Backup',
-  'crazygames-failed-local-fallback': 'Local Browser Storage (Platform sync unavailable)',
-  'local-only': 'Local Browser Storage (Standalone)',
-  'memory-only': 'Session Memory Only (Storage restricted)',
+  'standalone-local': 'Local Browser Storage (Standalone)',
+  'standalone-memory-only': 'Session Memory Only (Browser storage unavailable)',
+  'crazygames-confirmed': 'CrazyGames Data Module (Authoritative)',
+  'crazygames-migrated': 'CrazyGames Data Module (Migrated from Legacy Local Save)',
+  'crazygames-error-memory-only': 'Session Memory Only (CrazyGames Data Module Error — Not Saved)',
 };
 
 export function SettingsScreen({ state }: SettingsScreenProps) {
   const { settings } = state.save;
   const [confirmReset, setConfirmReset] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const handleConfirmReset = async () => {
+    setIsResetting(true);
+    setResetFeedback(null);
+    const res = await gameStore.resetProgress();
+    setIsResetting(false);
+    setConfirmReset(false);
+    if (res.success) {
+      setResetFeedback({
+        ok: true,
+        message:
+          res.mode === 'crazygames'
+            ? 'All progress has been reset and confirmed in CrazyGames Data Module.'
+            : 'All progress has been reset and saved to browser storage.',
+      });
+    } else {
+      setResetFeedback({
+        ok: false,
+        message: res.warning ?? 'Progress reset could not be persisted.',
+      });
+    }
+  };
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
@@ -34,7 +59,7 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
             <h2 className="font-display text-lg font-bold text-slate-100">Audio</h2>
             {state.platformMuteAudio && (
               <span className="text-xs font-semibold text-amber-300">
-                Muted by CrazyGames platform setting
+                Muted by CrazyGames platform setting (cannot unmute here while platform mute is active)
               </span>
             )}
           </div>
@@ -58,11 +83,14 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
               </div>
               <button
                 type="button"
+                disabled={state.platformMuteAudio}
                 onClick={() => gameStore.updateSettings({ musicMuted: !settings.musicMuted })}
-                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  settings.musicMuted || state.platformMuteAudio
-                    ? 'bg-red-950/50 border-red-700 text-red-200'
-                    : 'bg-slate-800 border-slate-700 text-slate-200'
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 whitespace-nowrap ${
+                  state.platformMuteAudio
+                    ? 'bg-red-950/50 border-red-700 text-red-200 opacity-75 cursor-not-allowed'
+                    : settings.musicMuted
+                    ? 'bg-red-950/50 border-red-700 text-red-200 cursor-pointer'
+                    : 'bg-slate-800 border-slate-700 text-slate-200 cursor-pointer'
                 }`}
               >
                 {settings.musicMuted || state.platformMuteAudio ? (
@@ -96,11 +124,14 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
               </div>
               <button
                 type="button"
+                disabled={state.platformMuteAudio}
                 onClick={() => gameStore.updateSettings({ sfxMuted: !settings.sfxMuted })}
-                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  settings.sfxMuted || state.platformMuteAudio
-                    ? 'bg-red-950/50 border-red-700 text-red-200'
-                    : 'bg-slate-800 border-slate-700 text-slate-200'
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 whitespace-nowrap ${
+                  state.platformMuteAudio
+                    ? 'bg-red-950/50 border-red-700 text-red-200 opacity-75 cursor-not-allowed'
+                    : settings.sfxMuted
+                    ? 'bg-red-950/50 border-red-700 text-red-200 cursor-pointer'
+                    : 'bg-slate-800 border-slate-700 text-slate-200 cursor-pointer'
                 }`}
               >
                 {settings.sfxMuted || state.platformMuteAudio ? (
@@ -214,13 +245,26 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
           {state.saveWarning && (
             <p className="mt-2 text-xs text-amber-300">{state.saveWarning}</p>
           )}
+          {resetFeedback && (
+            <p
+              className={`mt-2 text-xs font-medium ${
+                resetFeedback.ok ? 'text-emerald-300' : 'text-red-300'
+              }`}
+            >
+              {resetFeedback.message}
+            </p>
+          )}
 
           <div className="mt-4">
             {!confirmReset ? (
               <button
                 type="button"
-                onClick={() => setConfirmReset(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-red-300 bg-red-950/40 border border-red-800/60 hover:bg-red-950/70 rounded-lg cursor-pointer"
+                disabled={isResetting}
+                onClick={() => {
+                  setResetFeedback(null);
+                  setConfirmReset(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-red-300 bg-red-950/40 border border-red-800/60 hover:bg-red-950/70 disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 Reset All Progress
@@ -232,18 +276,17 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    gameStore.resetProgress();
-                    setConfirmReset(false);
-                  }}
-                  className="px-3.5 py-1.5 text-xs font-bold bg-red-600 hover:bg-red-500 text-white rounded-md cursor-pointer"
+                  disabled={isResetting}
+                  onClick={() => void handleConfirmReset()}
+                  className="px-3.5 py-1.5 text-xs font-bold bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-md cursor-pointer"
                 >
-                  Confirm Reset
+                  {isResetting ? 'Resetting...' : 'Confirm Reset'}
                 </button>
                 <button
                   type="button"
+                  disabled={isResetting}
                   onClick={() => setConfirmReset(false)}
-                  className="px-3.5 py-1.5 text-xs font-medium bg-slate-800 text-slate-200 rounded-md cursor-pointer"
+                  className="px-3.5 py-1.5 text-xs font-medium bg-slate-800 text-slate-200 disabled:opacity-50 rounded-md cursor-pointer"
                 >
                   Cancel
                 </button>

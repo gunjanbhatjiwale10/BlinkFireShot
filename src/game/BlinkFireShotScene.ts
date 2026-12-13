@@ -62,8 +62,19 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
   private targetSprites = new Map<string, TargetSpritePoolEntry>();
   private targetSpritePool: TargetSpritePoolEntry[] = [];
+  private activeTargetIds = new Set<string>();
+  private hexColorCache = new Map<string, number>();
   private popups: FloatingPopup[] = [];
   private rings: RingEffect[] = [];
+
+  private getHexColor(hex: string): number {
+    let cached = this.hexColorCache.get(hex);
+    if (cached === undefined) {
+      cached = Phaser.Display.Color.HexStringToColor(hex).color;
+      this.hexColorCache.set(hex, cached);
+    }
+    return cached;
+  }
 
   private currentBackdropMode: ModeId | null = null;
   private pointerWorldX = 640;
@@ -226,7 +237,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
             y: fx.y,
             startRadius: 4,
             endRadius: 22,
-            color: Phaser.Display.Color.HexStringToColor(fx.colorHex).color,
+            color: this.getHexColor(fx.colorHex),
             elapsedMs: 0,
             durationMs: 110,
             fillAlpha: 0.45,
@@ -483,7 +494,8 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
   private renderTargets(): void {
     const activeTargets = this.engine.targets.getActiveTargets();
-    const activeIds = new Set<string>();
+    const activeIds = this.activeTargetIds;
+    activeIds.clear();
 
     for (const t of activeTargets) {
       activeIds.add(t.instanceId);
@@ -544,7 +556,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
     // 1. Projectiles
     for (const p of this.engine.projectiles.getActiveProjectiles()) {
-      const col = Phaser.Display.Color.HexStringToColor(p.colorHex).color;
+      const col = this.getHexColor(p.colorHex);
       // Sleek directional tracer tail
       const tailLen = 22;
       const speed = Math.hypot(p.vx, p.vy) || 1;
@@ -592,7 +604,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     const originY = this.engine.gun.firingOriginY;
     const aim = this.engine.getAimState();
     const weapon = this.engine.weapons.getCurrentWeapon();
-    const accent = Phaser.Display.Color.HexStringToColor(weapon.accentHex).color;
+    const accent = this.getHexColor(weapon.accentHex);
 
     // 1. Optional aim guide line & precision reticle (only when Playing or Ready)
     const showGuide = this.getSettings?.().aimGuideEnabled ?? true;
