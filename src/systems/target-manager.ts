@@ -184,7 +184,8 @@ export class TargetManager {
     const r = def.collisionRadius;
     const w = this.world.width;
     const safeUpperMaxY = Math.min(this.world.lowerEntryReachableY, this.world.railY - 170);
-    const topBandY = 90 + rand * Math.max(80, safeUpperMaxY - 120);
+    const topSafeY = Math.min(115, Math.max(84, this.world.height * 0.11));
+    const topBandY = topSafeY + rand * Math.max(80, safeUpperMaxY - topSafeY);
 
     let x = 0;
     let y = 0;
@@ -196,6 +197,10 @@ export class TargetManager {
 
     const isLowerOrigin =
       direction === 'bottom' || direction === 'bottom-left' || direction === 'bottom-right';
+    const sidePad = Math.min(120, Math.round(w * 0.12));
+    const bottomPad = Math.min(180, Math.round(w * 0.16));
+    const upperTargetYMin = topSafeY + 25;
+    const upperTargetYSpan = Math.max(110, safeUpperMaxY - upperTargetYMin - 40);
 
     switch (direction) {
       case 'left': {
@@ -213,9 +218,9 @@ export class TargetManager {
         break;
       }
       case 'top': {
-        x = 120 + rand * (w - 240);
+        x = sidePad + rand * Math.max(80, w - sidePad * 2);
         y = -r;
-        const driftX = (w / 2 - x) * 0.35 + (rand - 0.5) * 160;
+        const driftX = (w / 2 - x) * 0.35 + (rand - 0.5) * Math.min(160, w * 0.18);
         const len = Math.hypot(driftX, speed);
         vx = (driftX / len) * speed;
         vy = (speed / len) * speed * 0.85;
@@ -223,24 +228,24 @@ export class TargetManager {
       }
       case 'top-left': {
         x = -r;
-        y = 55 + rand * 110;
+        y = topSafeY + rand * 100;
         vx = speed * 0.84;
         vy = speed * 0.42;
         break;
       }
       case 'top-right': {
         x = w + r;
-        y = 55 + rand * 110;
+        y = topSafeY + rand * 100;
         vx = -speed * 0.84;
         vy = speed * 0.42;
         break;
       }
       case 'bottom': {
         // Spawn near bottom edge, launch visibly UPWARD into reachable upper arc before threat/escape
-        x = 180 + rand * (w - 360);
+        x = bottomPad + rand * Math.max(80, w - bottomPad * 2);
         y = this.world.railY - 18;
-        const aimUpperX = 220 + rand * (w - 440);
-        const aimUpperY = 140 + rand * 140;
+        const aimUpperX = bottomPad + rand * Math.max(80, w - bottomPad * 2);
+        const aimUpperY = upperTargetYMin + rand * upperTargetYSpan;
         const dx = aimUpperX - x;
         const dy = aimUpperY - y;
         const len = Math.hypot(dx, dy);
@@ -253,8 +258,8 @@ export class TargetManager {
       case 'bottom-left': {
         x = -r;
         y = this.world.railY - 40;
-        const aimUpperX = w * 0.55 + rand * 240;
-        const aimUpperY = 140 + rand * 150;
+        const aimUpperX = w * 0.52 + rand * (w * 0.24);
+        const aimUpperY = upperTargetYMin + rand * upperTargetYSpan;
         const dx = aimUpperX - x;
         const dy = aimUpperY - y;
         const len = Math.hypot(dx, dy);
@@ -267,8 +272,8 @@ export class TargetManager {
       case 'bottom-right': {
         x = w + r;
         y = this.world.railY - 40;
-        const aimUpperX = w * 0.45 - rand * 240;
-        const aimUpperY = 140 + rand * 150;
+        const aimUpperX = w * 0.48 - rand * (w * 0.24);
+        const aimUpperY = upperTargetYMin + rand * upperTargetYSpan;
         const dx = aimUpperX - x;
         const dy = aimUpperY - y;
         const len = Math.hypot(dx, dy);

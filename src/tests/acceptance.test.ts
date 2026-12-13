@@ -1752,6 +1752,43 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     }
   });
 
+  it('FINAL-FULLSCREEN-ADAPTIVE-VIEWPORTS: resizeWorldForViewport adapts world aspect ratio edge-to-edge across desktop, tablet, and mobile while preserving rail, touch clearance, and upper-180° aim', () => {
+    const viewports: Array<[string, number, number, boolean]> = [
+      ['Desktop 1920x1080', 1920, 1080, false],
+      ['Laptop 1366x768', 1366, 768, false],
+      ['Tablet Landscape 1024x768', 1024, 768, true],
+      ['Tablet Portrait 768x1024', 768, 1024, true],
+      ['Mobile Portrait 390x844', 390, 844, true],
+      ['Mobile Landscape 844x390', 844, 390, true],
+    ];
+    const baseSnapshot = { ...DEFAULT_WORLD_CONFIG };
+    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    engine.startPlaying();
+
+    for (const [_label, vpW, vpH, touchVisible] of viewports) {
+      const { width, height } = engine.resizeWorldForViewport(vpW, vpH, touchVisible);
+      // Aspect ratio matches full-screen viewport without letterbox/pillarbox bars
+      expect(Math.abs(width / height - vpW / vpH)).toBeLessThan(0.015);
+      // Gun remains clamped on the bottom rail
+      expect(engine.gun.x).toBeGreaterThanOrEqual(engine.world.railMinX);
+      expect(engine.gun.x).toBeLessThanOrEqual(engine.world.railMaxX);
+      expect(engine.gun.y).toBe(engine.world.railY);
+      // Touch viewports reserve clean lower-deck clearance below the rail
+      if (touchVisible) {
+        expect(height - engine.world.railY).toBeGreaterThanOrEqual(120);
+      }
+      // Upper-180° aim accepted, below-rail aim rejected
+      engine.aim.setAimWorldPoint(width * 0.5, height * 0.2);
+      expect(engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY).isValidUpperArc).toBe(true);
+      engine.aim.setAimWorldPoint(width * 0.5, engine.world.railY + 30);
+      expect(engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY).isValidUpperArc).toBe(false);
+    }
+
+    // Shared DEFAULT_WORLD_CONFIG must never be mutated by per-instance resize
+    expect(DEFAULT_WORLD_CONFIG).toEqual(baseSnapshot);
+  });
+
   it('FINAL-METADATA-SECURITY: metadata.json removes stale Gemini capability and zero secrets/external fonts exist', () => {
     const rootDir = path.resolve(import.meta.dirname, '../..');
     const meta = JSON.parse(fs.readFileSync(path.join(rootDir, 'metadata.json'), 'utf-8'));

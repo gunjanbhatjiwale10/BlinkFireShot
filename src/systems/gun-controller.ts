@@ -7,12 +7,10 @@ import type { WorldConfig } from '../config/types';
 export class GunController {
   private readonly world: WorldConfig;
   private _x: number;
-  private readonly _y: number;
 
   constructor(world: WorldConfig) {
     this.world = world;
     this._x = (world.railMinX + world.railMaxX) / 2;
-    this._y = world.railY;
   }
 
   public get x(): number {
@@ -21,7 +19,7 @@ export class GunController {
 
   /** Permanently locked to bottom rail Y — cannot move into upper gameplay area */
   public get y(): number {
-    return this._y;
+    return this.world.railY;
   }
 
   public get firingOriginX(): number {
@@ -29,7 +27,7 @@ export class GunController {
   }
 
   public get firingOriginY(): number {
-    return this._y + this.world.gunOriginOffsetY;
+    return this.world.railY + this.world.gunOriginOffsetY;
   }
 
   public get railMinX(): number {
@@ -42,6 +40,13 @@ export class GunController {
 
   public reset(): void {
     this._x = (this.world.railMinX + this.world.railMaxX) / 2;
+  }
+
+  /** Preserve relative horizontal position along rail after responsive world resize */
+  public syncToWorldBounds(prevMinX: number, prevMaxX: number): void {
+    const prevSpan = Math.max(1, prevMaxX - prevMinX);
+    const ratio = Math.max(0, Math.min(1, (this._x - prevMinX) / prevSpan));
+    this._x = this.world.railMinX + ratio * (this.world.railMaxX - this.world.railMinX);
   }
 
   /** Move along horizontal rail. Any vertical input is structurally impossible/ignored. */

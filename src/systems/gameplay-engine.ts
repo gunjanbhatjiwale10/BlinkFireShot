@@ -76,17 +76,76 @@ export class GameplayEngine {
     world: WorldConfig = DEFAULT_WORLD_CONFIG,
     callbacks: GameplayEngineCallbacks = {}
   ) {
-    this.world = world;
+    this.world = { ...world };
     this.callbacks = callbacks;
-    this.gun = new GunController(world);
-    this.aim = new AimController(world.width / 2, world.height * 0.35);
+    this.gun = new GunController(this.world);
+    this.aim = new AimController(this.world.width / 2, this.world.height * 0.35);
     this.weapons = new WeaponManager(unlockedWeapons, selectedWeapon);
-    this.projectiles = new ProjectileManager(world);
-    this.targets = new TargetManager(world);
+    this.projectiles = new ProjectileManager(this.world);
+    this.targets = new TargetManager(this.world);
     this.collisions = new CollisionResolver();
-    this.grenades = new GrenadeManager(GRENADE_CONFIG, world);
+    this.grenades = new GrenadeManager(GRENADE_CONFIG, this.world);
     this.scoring = new ScoreManager();
     this.currentAimState = this.aim.evaluate(this.gun.firingOriginX, this.gun.firingOriginY);
+  }
+
+  /**
+   * Adapt logical world dimensions to match the exact aspect ratio of desktop, tablet, or mobile
+   * viewports so gameplay renders full-screen edge-to-edge with zero black letterbox/pillarbox bars
+   * while preserving fixed bottom rail, upper-180° firing arc, and readable target/turret proportions.
+   */
+  public resizeWorldForViewport(
+    viewportWidth: number,
+    viewportHeight: number,
+    touchControlsVisible: boolean
+  ): { width: number; height: number } {
+    const safeW = Math.max(240, viewportWidth);
+    const safeH = Math.max(240, viewportHeight);
+    const isPortrait = safeH > safeW;
+
+    let nextW: number;
+    let nextH: number;
+    if (isPortrait) {
+      nextW = safeW <= 540 ? 640 : 760;
+      nextH = Math.max(680, Math.round(nextW * (safeH / safeW)));
+    } else {
+      nextH = 720;
+      nextW = Math.max(720, Math.min(2048, Math.round(nextH * (safeW / safeH))));
+    }
+
+    const prevMinX = this.world.railMinX;
+    const prevMaxX = this.world.railMaxX;
+
+    const railPadX = isPortrait
+      ? Math.max(48, Math.round(nextW * 0.08))
+      : Math.max(64, Math.round(nextW * 0.075));
+
+    // Keep gun rail cleanly positioned at bottom deck, clearing touch buttons on all touch viewports
+    const bottomDeckOffset = isPortrait
+      ? touchControlsVisible
+        ? safeW <= 540
+          ? 200
+          : 150
+        : 92
+      : touchControlsVisible
+      ? safeH <= 500
+        ? 168
+        : 124
+      : 72;
+
+    this.world.width = nextW;
+    this.world.height = nextH;
+    this.world.railMinX = railPadX;
+    this.world.railMaxX = Math.max(railPadX + 120, nextW - railPadX);
+    this.world.railY = Math.max(nextH * 0.65, nextH - bottomDeckOffset);
+    this.world.lowerEntryReachableY = Math.round(
+      this.world.railY * PROVISIONAL_DEFAULTS.lowerOriginRouting.safeReachableYRatio
+    );
+
+    this.gun.syncToWorldBounds(prevMinX, prevMaxX);
+    this.currentAimState = this.aim.evaluate(this.gun.firingOriginX, this.gun.firingOriginY);
+
+    return { width: nextW, height: nextH };
   }
 
   public setCallbacks(callbacks: GameplayEngineCallbacks): void {

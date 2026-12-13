@@ -32,26 +32,38 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const phaserRef = useRef<PhaserMountHandle | null>(null);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
-    // Prefer CrazyGames SDK systemInfo.device.type when available
+    // Prefer CrazyGames SDK systemInfo.device.type when running inside CrazyGames
     if (state.platformDeviceType === 'mobile' || state.platformDeviceType === 'tablet') {
       return true;
     }
-    if (state.platformDeviceType === 'desktop') {
+    if (state.sdkEnvironment === 'crazygames' && state.platformDeviceType === 'desktop') {
       return false;
     }
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    // Standalone fallback: only auto-enable touch controls on touch-primary (no-hover) devices,
-    // avoiding false mobile classification on touchscreen laptops or compact desktop iframes.
-    return window.matchMedia('(pointer: coarse) and (hover: none)').matches;
+    if (typeof window === 'undefined') return false;
+    const coarseNoHover =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse) and (hover: none)').matches;
+    const touchMobileViewport =
+      typeof navigator !== 'undefined' &&
+      navigator.maxTouchPoints > 0 &&
+      Math.min(window.innerWidth, window.innerHeight) <= 900;
+    return coarseNoHover || touchMobileViewport;
   });
+
+  const showTouchControlsRef = useRef<boolean>(showTouchControls);
+  showTouchControlsRef.current = showTouchControls;
 
   useEffect(() => {
     if (state.platformDeviceType === 'mobile' || state.platformDeviceType === 'tablet') {
       setShowTouchControls(true);
-    } else if (state.platformDeviceType === 'desktop') {
+    } else if (state.sdkEnvironment === 'crazygames' && state.platformDeviceType === 'desktop') {
       setShowTouchControls(false);
     }
-  }, [state.platformDeviceType]);
+  }, [state.platformDeviceType, state.sdkEnvironment]);
+
+  useEffect(() => {
+    phaserRef.current?.syncLayout();
+  }, [showTouchControls]);
 
   useEffect(() => {
     const parent = containerRef.current;
@@ -63,6 +75,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
       audio: gameStore.audio,
       mobileInput: gameStore.mobileInput,
       getSettings: () => gameStore.getSnapshot().save.settings,
+      getTouchControlsVisible: () => showTouchControlsRef.current,
       onPauseToggle: () => gameStore.togglePause(),
       onHudSync: () => gameStore.syncHud(),
     });
@@ -95,9 +108,15 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
   };
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#080E1A] overflow-hidden safe-area-pad">
-      {/* Compact Unobtrusive Top HUD */}
-      <div className="shrink-0 bg-slate-950/95 border-b border-slate-800 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 z-20">
+    <div className="relative h-full w-full bg-[#080E1A] overflow-hidden">
+      {/* Full-Screen Edge-to-Edge Live Phaser 4 Canvas */}
+      <div
+        ref={containerRef}
+        className="absolute inset-0 w-full h-full overflow-hidden [&>canvas]:block [&>canvas]:w-full [&>canvas]:h-full [&>canvas]:cursor-crosshair"
+      />
+
+      {/* Compact Unobtrusive Docked Top HUD Overlay */}
+      <div className="absolute top-0 inset-x-0 bg-slate-950/78 backdrop-blur-xs border-b border-slate-800/70 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 z-20">
         {/* Mode, Level & Objective */}
         <div className="flex items-center gap-4 text-xs sm:text-sm">
           <div>
@@ -137,14 +156,14 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
 
         {/* Ammo, Grenades & Separated Pause / Audio */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-3">
           <button
             type="button"
             onClick={() => {
               gameStore.mobileInput.reloadQueued = true;
             }}
             title="Reload (R)"
-            className="px-2.5 py-1.5 rounded-md bg-slate-900 border border-slate-700 hover:border-slate-500 text-xs font-mono tabular-nums text-slate-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-2 sm:px-2.5 py-1.5 rounded-md bg-slate-900 border border-slate-700 hover:border-slate-500 text-[11px] sm:text-xs font-mono tabular-nums text-slate-100 flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className={`w-3.5 h-3.5 ${hud.isReloading ? 'animate-spin text-sky-400' : 'text-amber-400'}`} />
             <span>
@@ -161,7 +180,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
             }}
             disabled={hud.grenades <= 0 || hud.gameplayState !== 'Playing'}
             title="Throw Grenade (G)"
-            className="px-2.5 py-1.5 rounded-md bg-slate-900 border border-slate-700 hover:border-orange-500 disabled:opacity-45 text-xs font-mono tabular-nums text-orange-300 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-2 sm:px-2.5 py-1.5 rounded-md bg-slate-900 border border-slate-700 hover:border-orange-500 disabled:opacity-45 text-[11px] sm:text-xs font-mono tabular-nums text-orange-300 flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Bomb className="w-3.5 h-3.5" />
             <span>
@@ -172,9 +191,10 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
           <button
             type="button"
             onClick={() => setShowTouchControls((v) => !v)}
-            className="hidden sm:inline-flex px-2.5 py-1.5 rounded-md bg-slate-900 border border-slate-800 hover:border-slate-600 text-xs text-slate-300 cursor-pointer whitespace-nowrap"
+            className="inline-flex px-2 sm:px-2.5 py-1.5 rounded-md bg-slate-900 border border-slate-800 hover:border-slate-600 text-[11px] sm:text-xs text-slate-300 cursor-pointer whitespace-nowrap"
           >
-            {showTouchControls ? 'Hide Touch' : 'Touch Pad'}
+            <span className="sm:hidden">{showTouchControls ? 'Pad: On' : 'Pad: Off'}</span>
+            <span className="hidden sm:inline">{showTouchControls ? 'Hide Touch' : 'Touch Pad'}</span>
           </button>
 
           <button
@@ -189,7 +209,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
                 ? 'Unmute audio'
                 : 'Mute audio'
             }
-            className={`p-2 rounded-md bg-slate-900 border border-slate-800 text-slate-200 ${
+            className={`p-1.5 sm:p-2 rounded-md bg-slate-900 border border-slate-800 text-slate-200 ${
               state.platformMuteAudio
                 ? 'opacity-60 cursor-not-allowed'
                 : 'hover:border-slate-600 cursor-pointer'
@@ -202,7 +222,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
             type="button"
             onClick={() => gameStore.togglePause()}
             aria-label="Pause game"
-            className="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-2.5 sm:px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Pause className="w-3.5 h-3.5" />
             <span>Pause</span>
@@ -210,22 +230,15 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
       </div>
 
-      {/* Live Phaser 4 Canvas Area */}
-      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center bg-[#060A12]">
+      {/* Non-hue-only Below-Plane Aim Rejection Banner */}
+      {hud.aimRejectedNotice && hud.gameplayState === 'Playing' && (
         <div
-          ref={containerRef}
-          className="w-full h-full flex items-center justify-center [&>canvas]:max-w-full [&>canvas]:max-h-full [&>canvas]:cursor-crosshair"
-        />
-
-        {/* Non-hue-only Below-Plane Aim Rejection Banner */}
-        {hud.aimRejectedNotice && hud.gameplayState === 'Playing' && (
-          <div
-            role="status"
-            className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-lg bg-red-950/90 border border-red-500/70 text-xs font-semibold text-red-100 shadow-lg"
-          >
-            Shot Blocked — Aim above the horizontal rail line (upper 180° arc only)
-          </div>
-        )}
+          role="status"
+          className="pointer-events-none absolute top-22 sm:top-16 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-lg bg-red-950/90 border border-red-500/70 text-xs font-semibold text-red-100 shadow-lg z-20 whitespace-nowrap max-w-[92vw] truncate"
+        >
+          Shot Blocked — Aim above the horizontal rail line (upper 180° arc only)
+        </div>
+      )}
 
         {/* Mobile / Touch Controls Overlay (positioned cleanly at bottom edges) */}
         {showTouchControls && hud.gameplayState === 'Playing' && (
@@ -322,64 +335,65 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
 
         {/* READY STATE BRIEFING OVERLAY (Section 2.6 & 7.4: Objectives visible before play) */}
         {hud.gameplayState === 'Ready' && (
-          <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 z-30">
-            <div className="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-xl p-6 shadow-2xl">
-              <p className="text-xs font-semibold text-amber-400">
-                {mode.displayName} · Band {levelDef.difficultyBand}: {levelDef.difficultyLabel}
-              </p>
-              <h2 className="mt-1 font-display text-2xl font-extrabold text-slate-50">
-                Level {levelDef.levelNumber} Briefing
-              </h2>
-              <p className="mt-1 text-sm text-slate-300">{levelDef.balanceMetadata.notes}</p>
+          <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
+            <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="font-display text-lg sm:text-2xl font-extrabold text-slate-50">
+                  Level {levelDef.levelNumber} Briefing
+                </h2>
+                <p className="text-xs font-semibold text-amber-400">
+                  {mode.displayName} · Band {levelDef.difficultyBand}: {levelDef.difficultyLabel}
+                </p>
+              </div>
+              <p className="mt-1 text-xs sm:text-sm text-slate-300">{levelDef.balanceMetadata.notes}</p>
 
-              <div className="mt-5 grid grid-cols-2 gap-3 text-xs bg-slate-950/60 border border-slate-800 rounded-lg p-4">
+              <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-950/60 border border-slate-800 rounded-lg p-2.5 sm:p-3.5">
                 <div>
                   <span className="text-slate-400">Objective</span>
-                  <p className="mt-0.5 font-mono text-sm font-bold text-emerald-400">
+                  <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-emerald-400">
                     Tag {levelDef.objectives.requiredHits} Targets
                   </p>
                 </div>
                 <div>
                   <span className="text-slate-400">Failure Limits</span>
-                  <p className="mt-0.5 font-mono text-sm font-bold text-slate-100">
-                    Max {levelDef.objectives.maxEscapes} Escapes · {levelDef.objectives.timeLimitSec}s
+                  <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-slate-100">
+                    {levelDef.objectives.maxEscapes} Esc · {levelDef.objectives.timeLimitSec}s
                   </p>
                 </div>
                 <div>
                   <span className="text-slate-400">Resources</span>
-                  <p className="mt-0.5 font-mono text-sm font-semibold text-slate-200">
-                    {levelDef.playerResources.ammoTotal} Ammo · {levelDef.playerResources.startingGrenades}{' '}
-                    Grenades
+                  <p className="mt-0.5 font-mono text-xs sm:text-sm font-semibold text-slate-200">
+                    {levelDef.playerResources.ammoTotal} Ammo · {levelDef.playerResources.startingGrenades}G
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-400">Equipped Weapon</span>
-                  <p className="mt-0.5 text-sm font-semibold text-amber-300">
+                  <span className="text-slate-400">Weapon</span>
+                  <p className="mt-0.5 text-xs sm:text-sm font-semibold text-amber-300">
                     {activeWeapon.displayName}
                   </p>
                 </div>
               </div>
 
-              <p className="mt-4 text-xs text-slate-400 leading-relaxed">
-                Controls: Move along the bottom rail with <strong className="text-slate-200">A / D</strong> or{' '}
-                <strong className="text-slate-200">Arrow Keys</strong>. Aim above the rail line with mouse or
-                touch, click to fire one projectile per shot, <strong className="text-slate-200">R</strong> to
-                reload, <strong className="text-slate-200">G</strong> for grenade,{' '}
-                <strong className="text-slate-200">Esc / Space</strong> to pause.
+              <p className="mt-2.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+                Move with <strong className="text-slate-200">A / D</strong> or{' '}
+                <strong className="text-slate-200">Arrows</strong>. Aim above rail, click to fire 1 shot,{' '}
+                <strong className="text-slate-200">R</strong> reload,{' '}
+                <strong className="text-slate-200">G</strong> grenade,{' '}
+                <strong className="text-slate-200">Esc / Space</strong> pause.
               </p>
 
-              <div className="mt-6 flex items-center justify-between gap-3">
+              <div className="mt-3.5 flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => gameStore.navigate('levels')}
-                  className="px-4 py-2.5 text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
+                  className="px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer"
                 >
                   Back to Levels
                 </button>
                 <button
                   type="button"
                   onClick={() => gameStore.startActiveLevel()}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
                   Start Level {levelDef.levelNumber}
@@ -391,9 +405,9 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
 
         {/* PAUSE OVERLAY (Section 2.6 & Section 4 provisional weapon switch while paused) */}
         {hud.gameplayState === 'Paused' && (
-          <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 z-30">
-            <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-6 shadow-2xl">
-              <h2 className="font-display text-2xl font-extrabold text-slate-50">Game Paused</h2>
+          <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-30 overflow-y-auto">
+            <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-6 shadow-2xl my-auto">
+              <h2 className="font-display text-xl sm:text-2xl font-extrabold text-slate-50">Game Paused</h2>
               <p className="mt-1 text-xs text-slate-400">
                 Simulation, spawning, and level timers are frozen.
               </p>
@@ -624,7 +638,6 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
             </div>
           </div>
         )}
-      </div>
     </div>
   );
 }

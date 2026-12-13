@@ -52,6 +52,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
   private audio!: AudioManager;
   private mobileInput!: MobileInputState;
   private getSettings!: () => PlayerSettings;
+  private getTouchControlsVisible!: () => boolean;
   private onPauseToggle!: () => void;
   private onHudSync!: () => void;
 
@@ -106,6 +107,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     audio: AudioManager;
     mobileInput: MobileInputState;
     getSettings: () => PlayerSettings;
+    getTouchControlsVisible: () => boolean;
     onPauseToggle: () => void;
     onHudSync: () => void;
   }): void {
@@ -113,6 +115,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     this.audio = params.audio;
     this.mobileInput = params.mobileInput;
     this.getSettings = params.getSettings;
+    this.getTouchControlsVisible = params.getTouchControlsVisible;
     this.onPauseToggle = params.onPauseToggle;
     this.onHudSync = params.onHudSync;
   }
@@ -131,11 +134,48 @@ export class BlinkFireShotScene extends Phaser.Scene {
     }
 
     this.setupInputs();
-    this.drawBackdrop(this.engine?.getActiveLevel()?.modeId ?? 'herbivores');
+    this.syncViewportLayout(this.scale.width, this.scale.height, true);
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
 
     // Clean up listeners & pooled objects on scene shutdown/destroy (BFS-038)
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanupScene, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanupScene, this);
+  }
+
+  private handleScaleResize(gameSize: Phaser.Structs.Size): void {
+    this.syncViewportLayout(gameSize.width, gameSize.height, false);
+  }
+
+  public syncViewportLayout(viewW?: number, viewH?: number, resetPointer = false): void {
+    if (!this.engine || !this.cameras?.main) return;
+    const w = Math.max(240, Math.round(viewW ?? this.scale.width));
+    const h = Math.max(240, Math.round(viewH ?? this.scale.height));
+    const touchVisible = Boolean(this.getTouchControlsVisible?.());
+
+    const prevW = this.engine.world.width || 1280;
+    const prevH = this.engine.world.height || 720;
+    this.engine.resizeWorldForViewport(w, h, touchVisible);
+
+    const worldW = this.engine.world.width;
+    const worldH = this.engine.world.height;
+
+    const cam = this.cameras.main;
+    cam.setViewport(0, 0, w, h);
+    const zoom = Math.min(w / worldW, h / worldH);
+    cam.setZoom(zoom);
+    cam.centerOn(worldW / 2, worldH / 2);
+
+    if (resetPointer) {
+      this.pointerWorldX = worldW / 2;
+      this.pointerWorldY = this.engine.world.railY * 0.45;
+    } else {
+      this.pointerWorldX = Math.max(0, Math.min(worldW, (this.pointerWorldX / prevW) * worldW));
+      this.pointerWorldY = Math.max(0, Math.min(worldH, (this.pointerWorldY / prevH) * worldH));
+    }
+
+    if (this.bgGraphics) {
+      this.drawBackdrop(this.engine.getActiveLevel()?.modeId ?? 'herbivores');
+    }
   }
 
   private createTargetPoolEntry(): TargetSpritePoolEntry {
@@ -438,31 +478,34 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
     // Subtle atmospheric sun/moon glow
     const horizonCol = Phaser.Display.Color.HexStringToColor(mode.theme.horizonColor).color;
+    const sunY = Math.max(125, Math.min(210, skyH * 0.24));
     g.fillStyle(horizonCol, 0.22);
-    g.fillCircle(w * 0.78, 155, 86);
+    g.fillCircle(w * 0.78, sunY, 86);
     g.fillStyle(0xffffff, 0.14);
-    g.fillCircle(w * 0.78, 155, 48);
+    g.fillCircle(w * 0.78, sunY, 48);
 
     // Distant silhouette layer matching mode theme
     const groundCol = Phaser.Display.Color.HexStringToColor(mode.theme.groundColor).color;
+    const ridgeStep = Math.max(80, Math.round(w / 8));
     g.fillStyle(horizonCol, 0.35);
     g.beginPath();
     g.moveTo(0, railY - 40);
-    for (let x = 0; x <= w; x += 160) {
+    for (let x = 0; x <= w + ridgeStep; x += ridgeStep) {
+      const clampedX = Math.min(w, x);
       const ridge =
         mode.theme.atmosphereType === 'canyon'
-          ? (x % 320 === 0 ? 110 : 70)
-          : Math.sin(x * 0.008) * 34 + 68;
-      g.lineTo(x, railY - ridge);
+          ? (Math.round(x / ridgeStep) % 2 === 0 ? 110 : 70)
+          : Math.sin(clampedX * 0.008) * 34 + 68;
+      g.lineTo(clampedX, railY - ridge);
     }
     g.lineTo(w, railY);
     g.lineTo(0, railY);
     g.closePath();
     g.fillPath();
 
-    // Lower deck behind gun rail
+    // Lower deck behind gun rail (extends cleanly to full bottom edge on portrait & landscape)
     g.fillStyle(groundCol, 0.92);
-    g.fillRect(0, railY - 34, w, h - (railY - 34));
+    g.fillRect(0, railY - 34, w, Math.max(80, h - (railY - 34) + 16));
 
     // Upper 180-degree horizontal firing plane guideline (subtle clear visual boundary)
     g.lineStyle(1.5, 0xf8fafc, 0.22);
@@ -750,6 +793,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
   }
 
   private cleanupScene(): void {
+    this.scale.off(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
     this.input.removeAllListeners();
     if (this.keys) {
       this.keys.keyR.removeAllListeners();
