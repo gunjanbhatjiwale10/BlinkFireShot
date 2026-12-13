@@ -48,6 +48,7 @@ interface ScheduledSpawn {
 export class TargetManager {
   private readonly world: WorldConfig;
   private readonly pool: TargetEntity[] = [];
+  private readonly activeBuffer: TargetEntity[] = [];
   private spawnQueue: ScheduledSpawn[] = [];
   private spawnTimerMs = 0;
   private maxConcurrent = 4;
@@ -140,7 +141,13 @@ export class TargetManager {
   }
 
   public getActiveTargets(): TargetEntity[] {
-    return this.pool.filter((t) => t.active && !t.resolved);
+    this.activeBuffer.length = 0;
+    for (const t of this.pool) {
+      if (t.active && !t.resolved) {
+        this.activeBuffer.push(t);
+      }
+    }
+    return this.activeBuffer;
   }
 
   public getActiveCount(): number {

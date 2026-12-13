@@ -2,7 +2,5 @@
   "name": "BlinkFireShot",
   "description": "Precision 2D HTML5 arcade shooting game with five themed modes, 100 levels per mode, five unlockable weapons, and limited-radius grenades.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

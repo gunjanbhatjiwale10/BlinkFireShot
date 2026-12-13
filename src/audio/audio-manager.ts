@@ -18,6 +18,15 @@ export class AudioManager {
   private gestureUnlockInstalled = false;
   private contextStateListenerAttached = false;
   private needsGestureRecovery = false;
+  private readonly pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  private scheduleTone(delayMs: number, fn: () => void): void {
+    const handle = setTimeout(() => {
+      this.pendingTimers.delete(handle);
+      fn();
+    }, delayMs);
+    this.pendingTimers.add(handle);
+  }
 
   private readonly handleUserGesture = (): void => {
     this.unlockFromUserGesture();
@@ -268,7 +277,7 @@ export class AudioManager {
   public playReload(): void {
     if (!this.canPlay('reload', 200)) return;
     this.playTone(260, 360, 0.08, 'square', 0.16);
-    setTimeout(() => this.playTone(420, 580, 0.09, 'triangle', 0.2), 140);
+    this.scheduleTone(140, () => this.playTone(420, 580, 0.09, 'triangle', 0.2));
   }
 
   public playHit(combo: number): void {
@@ -301,14 +310,14 @@ export class AudioManager {
   public playComboBonus(): void {
     if (!this.canPlay('combo', 160)) return;
     this.playTone(660, 880, 0.1, 'triangle', 0.24);
-    setTimeout(() => this.playTone(880, 1174, 0.12, 'triangle', 0.24), 85);
+    this.scheduleTone(85, () => this.playTone(880, 1174, 0.12, 'triangle', 0.24));
   }
 
   public playLevelComplete(): void {
     if (!this.canPlay('level-complete', 300)) return;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((n, idx) => {
-      setTimeout(() => this.playTone(n, n * 1.01, 0.18, 'triangle', 0.3), idx * 95);
+      this.scheduleTone(idx * 95, () => this.playTone(n, n * 1.01, 0.18, 'triangle', 0.3));
     });
   }
 
@@ -316,7 +325,7 @@ export class AudioManager {
     if (!this.canPlay('level-fail', 300)) return;
     const notes = [392, 349.23, 311.13, 261.63];
     notes.forEach((n, idx) => {
-      setTimeout(() => this.playTone(n, n * 0.98, 0.2, 'sawtooth', 0.22), idx * 115);
+      this.scheduleTone(idx * 115, () => this.playTone(n, n * 0.98, 0.2, 'sawtooth', 0.22));
     });
   }
 
@@ -327,6 +336,10 @@ export class AudioManager {
 
   public dispose(): void {
     this.stopMusic();
+    for (const handle of this.pendingTimers) {
+      clearTimeout(handle);
+    }
+    this.pendingTimers.clear();
     if (this.gestureUnlockInstalled && typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this.handleUserGesture);
       window.removeEventListener('touchstart', this.handleUserGesture);

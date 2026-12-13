@@ -24,6 +24,7 @@ export interface ProjectileEntity {
 export class ProjectileManager {
   private readonly world: WorldConfig;
   private readonly pool: ProjectileEntity[] = [];
+  private readonly activeBuffer: ProjectileEntity[] = [];
 
   constructor(world: WorldConfig, initialPoolSize = 48) {
     this.world = world;
@@ -91,7 +92,13 @@ export class ProjectileManager {
   }
 
   public getActiveProjectiles(): ProjectileEntity[] {
-    return this.pool.filter((p) => p.active);
+    this.activeBuffer.length = 0;
+    for (const p of this.pool) {
+      if (p.active) {
+        this.activeBuffer.push(p);
+      }
+    }
+    return this.activeBuffer;
   }
 
   public getActiveCount(): number {

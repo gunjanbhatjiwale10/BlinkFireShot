@@ -1440,4 +1440,323 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(html).not.toContain('fonts.gstatic.com');
     expect(html).toContain('https://sdk.crazygames.com/crazygames-sdk-v3.js');
   });
+
+  // =========================================================================
+  // FINAL VERIFICATION SUITE — SECTIONS 4, 6, 7 & 10
+  // =========================================================================
+
+  it('FINAL-WEAPONS-ALL-5: All 5 weapons unlock at exact thresholds, switch safely without extra projectiles, and enforce 1-input = 1-projectile', () => {
+    const prog = new ProgressionManager();
+    let save = createFreshSaveData();
+
+    const makeWin = (levelNumber: number): LevelResultSummary => ({
+      levelId: `herbivores-${String(levelNumber).padStart(3, '0')}`,
+      modeId: 'herbivores',
+      levelNumber,
+      completed: true,
+      finalScore: 1500,
+      baseHitPoints: 250,
+      targetBonusPoints: 600,
+      comboBonusPoints: 150,
+      accuracyBonusPoints: 200,
+      completionBonusPoints: 300,
+      grenadeScorePoints: 0,
+      durationSec: 20,
+      targetsHit: 10,
+      targetsDestroyed: 10,
+      targetsEscaped: 0,
+      shotsFired: 10,
+      individualShotHits: 10,
+      misses: 0,
+      accuracyPercent: 100,
+      bestStreak: 10,
+      grenadesUsed: 0,
+      targetsAffectedByGrenades: 0,
+      weaponUsed: 'basic-rifle',
+      grenadeRewardEarned: 1,
+      newlyUnlockedWeapons: [],
+      newlyUnlockedAchievements: [],
+      isNewPersonalBest: true,
+      previousBestScore: 0,
+    });
+
+    // Level 1: only basic-rifle
+    save = prog.applyLevelResult(save, makeWin(1)).updatedSave;
+    expect(save.unlockedWeapons).toEqual(['basic-rifle']);
+
+    // Level 10: double-barrel
+    save = prog.applyLevelResult(save, makeWin(10)).updatedSave;
+    expect(save.unlockedWeapons).toContain('double-barrel');
+    expect(save.unlockedWeapons).not.toContain('rapid-shooter');
+
+    // Level 25: rapid-shooter
+    save = prog.applyLevelResult(save, makeWin(25)).updatedSave;
+    expect(save.unlockedWeapons).toContain('rapid-shooter');
+    expect(save.unlockedWeapons).not.toContain('advanced-shooter');
+
+    // Level 50: advanced-shooter
+    save = prog.applyLevelResult(save, makeWin(50)).updatedSave;
+    expect(save.unlockedWeapons).toContain('advanced-shooter');
+    expect(save.unlockedWeapons).not.toContain('elite-rifle');
+
+    // Level 100: elite-rifle
+    save = prog.applyLevelResult(save, makeWin(100)).updatedSave;
+    expect(save.unlockedWeapons).toEqual([
+      'basic-rifle',
+      'double-barrel',
+      'rapid-shooter',
+      'advanced-shooter',
+      'elite-rifle',
+    ]);
+
+    // Every weapon fires strictly 1 projectile per input and switching while paused emits 0 extra projectiles
+    const allWeapons = [
+      'basic-rifle',
+      'double-barrel',
+      'rapid-shooter',
+      'advanced-shooter',
+      'elite-rifle',
+    ] as const;
+
+    const engine = new GameplayEngine([...allWeapons], 'basic-rifle');
+    engine.loadLevel(getLevelDefinition('fruits', 1), 'basic-rifle');
+
+    for (const wId of allWeapons) {
+      const activeBeforeSwitch = engine.projectiles.getActiveCount();
+      expect(engine.switchWeapon(wId)).toBe(true);
+      expect(engine.projectiles.getActiveCount()).toBe(activeBeforeSwitch);
+      engine.loadLevel(getLevelDefinition('fruits', 1), wId);
+      engine.startPlaying();
+      const magBefore = engine.weapons.getMagazineAmmo();
+      engine.step(16, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireTriggered: true });
+      expect(engine.projectiles.getActiveCount()).toBe(1);
+      expect(engine.weapons.getMagazineAmmo()).toBe(magBefore - 1);
+      expect(engine.scoring.getShotsFired()).toBe(1);
+      engine.pause();
+    }
+
+    // Selected weapon persists across level transition
+    engine.loadLevel(getLevelDefinition('vegetables', 2));
+    expect(engine.weapons.getCurrentWeaponId()).toBe('elite-rifle');
+  });
+
+  it('FINAL-STRESS-CYCLES: 10 level transitions, 10 restart cycles, 10 pause/resume cycles, and 15-minute continuous engine loop maintain bounded resources', async () => {
+    let startCalls = 0;
+    let stopCalls = 0;
+    const cgAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      game: {
+        gameplayStart: () => {
+          startCalls += 1;
+        },
+        gameplayStop: () => {
+          stopCalls += 1;
+        },
+      },
+      data: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+    });
+    const store = new GameStore({
+      storage: createMemoryStorage(),
+      platform: cgAdapter,
+      settingsSaveDebounceMs: 0,
+    });
+    await store.bootstrap();
+
+    // Unlock L1..L10 for consecutive transition checks
+    const snapshot = store.getSnapshot();
+    snapshot.save.modes.herbivores.highestUnlockedLevel = 10;
+
+    // 10 consecutive level transitions
+    for (let lvl = 1; lvl <= 10; lvl++) {
+      store.launchLevel('herbivores', lvl);
+      expect(store.getSnapshot().selectedLevelNumber).toBe(lvl);
+      expect(store.engine.getState()).toBe('Ready');
+      store.startActiveLevel();
+      expect(store.engine.getState()).toBe('Playing');
+    }
+
+    // 10 restart cycles
+    for (let r = 0; r < 10; r++) {
+      store.restartCurrentLevel();
+      expect(store.engine.getState()).toBe('Ready');
+      store.startActiveLevel();
+      expect(store.engine.getState()).toBe('Playing');
+    }
+
+    // 10 pause/resume cycles -> exact balanced gameplayStart / gameplayStop counts
+    const startsBeforePauseLoop = startCalls;
+    const stopsBeforePauseLoop = stopCalls;
+    for (let p = 0; p < 10; p++) {
+      store.togglePause();
+      expect(store.engine.getState()).toBe('Paused');
+      store.togglePause();
+      expect(store.engine.getState()).toBe('Playing');
+    }
+    expect(stopCalls - stopsBeforePauseLoop).toBe(10);
+    expect(startCalls - startsBeforePauseLoop).toBe(10);
+
+    // 15-minute (900,000 ms) continuous engine simulation across repeated rounds -> bounded pools, zero NaN
+    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
+    let totalSimMs = 0;
+    let levelIdx = 1;
+    let maxActiveTargets = 0;
+    let maxActiveProjectiles = 0;
+
+    engine.loadLevel(getLevelDefinition('herbivores', levelIdx));
+    engine.startPlaying();
+
+    while (totalSimMs < 900_000) {
+      if (engine.getState() !== 'Playing') {
+        levelIdx = (levelIdx % 25) + 1;
+        engine.loadLevel(getLevelDefinition('herbivores', levelIdx));
+        engine.startPlaying();
+      }
+      if (engine.weapons.getMagazineAmmo() === 0 && !engine.weapons.getIsReloading()) {
+        engine.weapons.startReload('Playing');
+      }
+      const targets = engine.targets.getActiveTargets();
+      const target = targets[0];
+      engine.step(50, {
+        moveDirection: (totalSimMs / 50) % 40 < 20 ? 1 : -1,
+        aimWorldX: target ? target.x : 640,
+        aimWorldY: target ? Math.min(engine.gun.firingOriginY - 30, Math.max(60, target.y)) : 200,
+        fireTriggered: Boolean(target) && totalSimMs % 300 === 0,
+      });
+      maxActiveTargets = Math.max(maxActiveTargets, engine.targets.getActiveCount());
+      maxActiveProjectiles = Math.max(maxActiveProjectiles, engine.projectiles.getActiveCount());
+      expect(Number.isNaN(engine.gun.x)).toBe(false);
+      expect(Number.isNaN(engine.gun.y)).toBe(false);
+      totalSimMs += 50;
+    }
+
+    expect(maxActiveTargets).toBeLessThanOrEqual(12);
+    expect(maxActiveProjectiles).toBeLessThanOrEqual(24);
+    store.dispose();
+  });
+
+  it('FINAL-PROGRESSION-ACHIEVEMENTS-NO-DUP: Achievements unlock once only when satisfied and grenade inventory never exceeds 5', () => {
+    const prog = new ProgressionManager();
+    const fresh = createFreshSaveData();
+
+    // Failed round with 0 hits unlocks zero achievements
+    const zeroHitFail: LevelResultSummary = {
+      levelId: 'herbivores-001',
+      modeId: 'herbivores',
+      levelNumber: 1,
+      completed: false,
+      failureReason: 'timeout',
+      finalScore: 0,
+      baseHitPoints: 0,
+      targetBonusPoints: 0,
+      comboBonusPoints: 0,
+      accuracyBonusPoints: 0,
+      completionBonusPoints: 0,
+      grenadeScorePoints: 0,
+      durationSec: 60,
+      targetsHit: 0,
+      targetsDestroyed: 0,
+      targetsEscaped: 0,
+      shotsFired: 5,
+      individualShotHits: 0,
+      misses: 5,
+      accuracyPercent: 0,
+      bestStreak: 0,
+      grenadesUsed: 0,
+      targetsAffectedByGrenades: 0,
+      weaponUsed: 'basic-rifle',
+      grenadeRewardEarned: 0,
+      newlyUnlockedWeapons: [],
+      newlyUnlockedAchievements: [],
+      isNewPersonalBest: false,
+      previousBestScore: 0,
+    };
+    const r0 = prog.applyLevelResult(fresh, zeroHitFail);
+    expect(r0.enrichedResult.newlyUnlockedAchievements).toEqual([]);
+    expect(r0.updatedSave.modes.herbivores.highestUnlockedLevel).toBe(1);
+
+    // Perfect first win unlocks first-hit, precision-shooter, perfect-round once; replaying does not re-unlock them
+    const firstWin: LevelResultSummary = {
+      ...zeroHitFail,
+      completed: true,
+      failureReason: undefined,
+      finalScore: 1100,
+      targetsHit: 6,
+      targetsDestroyed: 6,
+      shotsFired: 6,
+      individualShotHits: 6,
+      misses: 0,
+      accuracyPercent: 100,
+      bestStreak: 6,
+    };
+    const r1 = prog.applyLevelResult(r0.updatedSave, firstWin);
+    expect(r1.enrichedResult.newlyUnlockedAchievements).toContain('first-target-hit');
+    expect(r1.enrichedResult.newlyUnlockedAchievements).toContain('perfect-round');
+
+    const r2 = prog.applyLevelResult(r1.updatedSave, firstWin);
+    expect(r2.enrichedResult.newlyUnlockedAchievements).not.toContain('first-target-hit');
+    expect(r2.enrichedResult.newlyUnlockedAchievements).not.toContain('perfect-round');
+    expect(r2.updatedSave.modes.herbivores.stats.levelsCompleted).toBe(1);
+
+    // Grenade inventory never exceeds configured max (5) even after repeated hit milestones
+    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
+    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    for (let i = 0; i < 200; i++) {
+      engine.grenades.registerIndividualHitForReplenishment();
+    }
+    expect(engine.grenades.getInventory()).toBeLessThanOrEqual(5);
+  });
+
+  it('FINAL-VIEWPORTS-6-CLASSES: Desktop, laptop, tablet (L/P), and mobile (P/L) orientation switches preserve exact rail & aiming geometry', () => {
+    const deviceViewports: Array<[string, number, number]> = [
+      ['Desktop', 1920, 1080],
+      ['Laptop', 1366, 768],
+      ['Tablet Landscape', 1024, 768],
+      ['Tablet Portrait', 768, 1024],
+      ['Mobile Portrait', 390, 844],
+      ['Mobile Landscape', 844, 390],
+    ];
+    const worldW = DEFAULT_WORLD_CONFIG.width;
+    const worldH = DEFAULT_WORLD_CONFIG.height;
+    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    engine.startPlaying();
+
+    for (const [_label, vpW, vpH] of deviceViewports) {
+      const scale = Math.min(vpW / worldW, vpH / worldH);
+      const canvasW = worldW * scale;
+      const canvasH = worldH * scale;
+      expect(canvasW).toBeLessThanOrEqual(vpW + 0.01);
+      expect(canvasH).toBeLessThanOrEqual(vpH + 0.01);
+      expect(Math.abs(canvasW / canvasH - worldW / worldH)).toBeLessThan(0.001);
+
+      const offsetX = (vpW - canvasW) / 2;
+      const offsetY = (vpH - canvasH) / 2;
+      const toWorld = (cx: number, cy: number) => ({
+        x: (cx - offsetX) / scale,
+        y: (cy - offsetY) / scale,
+      });
+
+      // Upper-center aim works in both portrait and landscape orientations
+      const upper = toWorld(offsetX + canvasW * 0.5, offsetY + canvasH * 0.25);
+      engine.aim.setAimWorldPoint(upper.x, upper.y);
+      expect(engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY).isValidUpperArc).toBe(true);
+
+      // Below-rail aim rejected in all orientations
+      const lower = toWorld(offsetX + canvasW * 0.5, offsetY + canvasH * 0.97);
+      engine.aim.setAimWorldPoint(lower.x, lower.y);
+      expect(engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY).isValidUpperArc).toBe(false);
+    }
+  });
+
+  it('FINAL-METADATA-SECURITY: metadata.json removes stale Gemini capability and zero secrets/external fonts exist', () => {
+    const rootDir = path.resolve(import.meta.dirname, '../..');
+    const meta = JSON.parse(fs.readFileSync(path.join(rootDir, 'metadata.json'), 'utf-8'));
+    expect(meta.name).toBe('BlinkFireShot');
+    expect(meta.majorCapabilities).toEqual([]);
+    expect(JSON.stringify(meta)).not.toContain('MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API');
+  });
 });

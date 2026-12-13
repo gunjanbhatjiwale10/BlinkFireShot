@@ -1,6 +1,7 @@
-# BlinkFireShot v1.0 PRC — CrazyGames Submission Metadata & Asset Checklist
+# BlinkFireShot v1.0 — CrazyGames Submission Metadata & Asset Checklist
 
-> **Provisional Title Notice**: `BlinkFireShot` is a provisional working title. No trademark or domain clearance is claimed in this document.
+> **Provisional Title Notice**: `BlinkFireShot` is a provisional working title. No trademark or domain clearance is claimed in this document.  
+> **Release Status**: `Locally Verified — CrazyGames Host Verification Pending`
 
 ---
 
@@ -9,7 +10,7 @@
 | Field | Value |
 |---|---|
 | **Title** | BlinkFireShot *(provisional working name)* |
-| **Release Version** | `1.0.0` (v1.0 PRC) |
+| **Release Version** | `1.0.0` (Final Verification Build) |
 | **Launch Target** | CrazyGames Basic Launch |
 | **Primary Category** | Arcade / Shooting |
 | **Secondary Tags / Keywords** | `arcade`, `precision shooter`, `2d shooter`, `reflex`, `aiming`, `target practice`, `rail shooter`, `casual`, `single-player`, `levels` |
@@ -67,13 +68,13 @@ Verified against current CrazyGames Developer Portal cover requirements:
 - **Square Cover**: `800 × 800` (`1:1`)
 - **Text Rule**: Only the game title (`BlinkFireShot`) should appear on covers; no promotional badges, slogans, or "Play Now" tags.
 
-Original cover master assets included in the source package under `submission-assets/covers/` (kept strictly outside `dist/` so the runtime bundle remains lean):
+Exact-dimension CrazyGames portal cover exports are included in the source package under `submission-assets/covers/` (with original higher-bit master artwork preserved in `submission-assets/covers/masters/` and kept strictly outside `dist/` so the runtime bundle stays lean):
 
-| File | Current Master Size | Portal Target Size | Notes Before Portal Upload |
+| File | Verified Dimensions | Format & Size | Visual Inspection & Notes |
 |---|---|---|---|
-| `submission-assets/covers/blinkfireshot-cover-landscape-16x9.jpg` | `1376 × 768` (`577,777 B`) | `1920 × 1080` (`16:9`) | Upscale/export to exact `1920×1080` before upload; title-only text verified. |
-| `submission-assets/covers/blinkfireshot-cover-portrait-2x3.jpg` | `848 × 1264` (`575,405 B`) | `800 × 1200` (`2:3`) | Resize/export to exact `800×1200` before upload; title-only text verified. |
-| `submission-assets/covers/blinkfireshot-cover-square-1x1.jpg` | `1024 × 1024` (`640,984 B`) | `800 × 800` (`1:1`) | Resize/export to exact `800×800`; optionally retouch the subtle `180°` graphic callout if CrazyGames cover moderation requests strictly title-only lettering. |
+| `submission-assets/covers/blinkfireshot-cover-landscape-1920x1080.jpg` | **`1920 × 1080`** (`16:9`) | sRGB JPEG (`270,589 B`) | Visually inspected: crisp, unstretched, unclipped title-only text (`BlinkFireShot`). Ready for portal upload. |
+| `submission-assets/covers/blinkfireshot-cover-portrait-800x1200.jpg` | **`800 × 1200`** (`2:3`) | sRGB JPEG (`149,666 B`) | Visually inspected: crisp, unstretched, unclipped title-only text (`BlinkFireShot`). Ready for portal upload. |
+| `submission-assets/covers/blinkfireshot-cover-square-800x800.jpg` | **`800 × 800`** (`1:1`) | sRGB JPEG (`132,356 B`) | Visually inspected: crisp, unstretched, centered emblem. Contains a subtle `180°` graphic arc callout—product owner may optionally retouch if CrazyGames cover moderation asks for strictly title-only lettering. |
 
 ---
 
@@ -103,6 +104,7 @@ Because the build environment has no headless browser or GPU display server inst
 | **Audio & Music** | Original Procedural | All SFX and background arcade pulse are synthesized procedurally via Web Audio API (`src/audio/audio-manager.ts`). Zero unlicensed audio files. |
 | **Fonts** | System Native | Zero external font CDNs (Google Fonts removed in v1.0 PRC). Uses operating-system UI/monospace stacks only. |
 | **Third-Party Libraries** | Open-Source Licensed | `react`, `react-dom`, `phaser` (MIT), `lucide-react` (ISC), `tailwindcss` (MIT), `vite` (MIT). |
-| **External Network Calls** | CrazyGames SDK Only | `index.html` loads only the official `https://sdk.crazygames.com/crazygames-sdk-v3.js` script. Zero third-party analytics, ads, trackers, or font CDNs. |
+| **External Network Calls** | CrazyGames SDK Only | `index.html` loads only the official `https://sdk.crazygames.com/crazygames-sdk-v3.js` script. Zero third-party analytics, ads, trackers, AI endpoints, or font CDNs. Stale unused AI capability removed from `metadata.json`. |
+| **Security & Dependency Hygiene** | Verified Clean | Zero hardcoded secrets/keys; zero unsafe raw HTML injection; `npm audit --omit=dev` reports `0` production vulnerabilities. |
 | **Privacy & Player Data** | Minimal Local/Platform Save Only | Stores gameplay progression, local personal bests, achievements, and settings via CrazyGames Data Module (on CrazyGames) or browser LocalStorage (standalone). Collects no PII, emails, or external telemetry. |
 | **Title Trademark Status** | **Provisional / Unchecked** | `BlinkFireShot` has **not** undergone legal trademark or domain clearance. Product owner must verify naming rights prior to commercial publication. |
