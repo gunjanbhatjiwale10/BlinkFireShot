@@ -1,0 +1,16 @@
+export const SCORING_CONFIG = {
+  baseHitPoints: 25,
+  comboStepThreshold: 3,
+  comboBonusPerStep: 15,
+  maxComboBonusPerHit: 150,
+  accuracyBonusHighThreshold: 85,
+  accuracyBonusHighPoints: 250,
+  accuracyBonusMidThreshold: 65,
+  accuracyBonusMidPoints: 100,
+  perfectRoundBonus: 400,
+  grenadeBaseScorePerTarget: 40,
+  precisionShooterAccuracyThreshold: 80,
+  consecutiveHitsAchievementGoal: 12,
+  grenadeSpecialistGoal: 15,
+  modeMasterLevelsGoal: 25,
+} as const;
