@@ -42,7 +42,7 @@ interface TargetSpritePoolEntry {
 }
 
 /**
- * Section 11.1 — Real Phaser 3 Arcade Gameplay Scene
+ * Section 11.1 — Real Phaser 4 (v4.3.0) Arcade Gameplay Scene
  * Renders mode backdrop, fixed bottom rail, stable gun body + rotating barrel,
  * upper 180-degree aiming plane & reticle, pooled targets, projectiles, grenades,
  * non-lethal arcade-tag impact rings, and floating score popups.

@@ -10,6 +10,7 @@ export class AudioManager {
   private sfxVolume = 0.7;
   private musicMuted = false;
   private sfxMuted = false;
+  private platformMuted = false;
   private lastPlayedAt = new Map<string, number>();
   private musicIntervalId: number | null = null;
   private musicStep = 0;
@@ -21,19 +22,48 @@ export class AudioManager {
     this.musicMuted = settings.musicMuted;
     this.sfxMuted = settings.sfxMuted;
 
-    if (this.musicMuted || this.musicVolume <= 0.001) {
+    if (this.isEffectivelyMusicMuted() || this.musicVolume <= 0.001) {
       this.stopMusicLoop();
     } else if (this.isPlayingMusic && this.musicIntervalId === null) {
       this.startMusicLoop();
     }
   }
 
-  public getState(): { musicVolume: number; sfxVolume: number; musicMuted: boolean; sfxMuted: boolean } {
+  /** CrazyGames platform muteAudio overrides in-game unmute without overwriting saved player preferences */
+  public setPlatformMute(muted: boolean): void {
+    this.platformMuted = muted;
+    if (this.isEffectivelyMusicMuted() || this.musicVolume <= 0.001) {
+      this.stopMusicLoop();
+    } else if (this.isPlayingMusic && this.musicIntervalId === null) {
+      this.startMusicLoop();
+    }
+  }
+
+  public isEffectivelyMusicMuted(): boolean {
+    return this.platformMuted || this.musicMuted;
+  }
+
+  public isEffectivelySfxMuted(): boolean {
+    return this.platformMuted || this.sfxMuted;
+  }
+
+  public getState(): {
+    musicVolume: number;
+    sfxVolume: number;
+    musicMuted: boolean;
+    sfxMuted: boolean;
+    platformMuted: boolean;
+    effectiveMusicMuted: boolean;
+    effectiveSfxMuted: boolean;
+  } {
     return {
       musicVolume: this.musicVolume,
       sfxVolume: this.sfxVolume,
       musicMuted: this.musicMuted,
       sfxMuted: this.sfxMuted,
+      platformMuted: this.platformMuted,
+      effectiveMusicMuted: this.isEffectivelyMusicMuted(),
+      effectiveSfxMuted: this.isEffectivelySfxMuted(),
     };
   }
 
@@ -70,7 +100,7 @@ export class AudioManager {
     gainScale: number,
     isMusic = false
   ): void {
-    const muted = isMusic ? this.musicMuted : this.sfxMuted;
+    const muted = isMusic ? this.isEffectivelyMusicMuted() : this.isEffectivelySfxMuted();
     const vol = isMusic ? this.musicVolume : this.sfxVolume;
     if (muted || vol <= 0.001) return;
 
@@ -103,7 +133,7 @@ export class AudioManager {
 
   public startMusic(): void {
     this.isPlayingMusic = true;
-    if (!this.musicMuted && this.musicVolume > 0.001) {
+    if (!this.isEffectivelyMusicMuted() && this.musicVolume > 0.001) {
       this.startMusicLoop();
     }
   }
@@ -118,7 +148,7 @@ export class AudioManager {
     // Calm rhythmic arcade pulse (pentatonic arpeggio)
     const notes = [220, 261.63, 329.63, 293.66, 220, 329.63, 392.0, 329.63];
     this.musicIntervalId = window.setInterval(() => {
-      if (this.musicMuted || !this.isPlayingMusic) return;
+      if (this.isEffectivelyMusicMuted() || !this.isPlayingMusic) return;
       const freq = notes[this.musicStep % notes.length];
       this.musicStep++;
       this.playTone(freq, freq * 0.995, 0.22, 'triangle', 0.14, true);

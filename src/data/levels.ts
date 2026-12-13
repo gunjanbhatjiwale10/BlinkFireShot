@@ -172,7 +172,7 @@ function buildLevelDefinition(modeId: ModeId, levelNumber: number): LevelDefinit
     balanceMetadata: {
       version: CONFIG_VERSION,
       notes: bandMeta.intent,
-      testStatus: 'verified',
+      testStatus: 'pending-playtest',
     },
     configurationVersion: CONFIG_VERSION,
   };

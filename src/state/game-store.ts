@@ -12,8 +12,13 @@ import type {
 import { validateConfigurations } from '../config/validator';
 import { getLevelDefinition } from '../data/levels';
 import type { MobileInputState } from '../game/BlinkFireShotScene';
-import { SaveManager } from '../persistence/save-manager';
-import { CrazyGamesAdapter, type PlatformSdkState } from '../platform/crazygames-adapter';
+import { SaveManager, type SaveStorageStatus } from '../persistence/save-manager';
+import {
+  CrazyGamesAdapter,
+  type PlatformDeviceType,
+  type PlatformEnvironment,
+  type PlatformSdkState,
+} from '../platform/crazygames-adapter';
 import { GameplayEngine, type VisualEffectEvent } from '../systems/gameplay-engine';
 import { ProgressionManager } from '../systems/progression-manager';
 
@@ -23,7 +28,11 @@ export interface AppStateSnapshot {
   loadingLabel: string;
   configErrors: string[];
   saveWarning: string | null;
+  saveStorageStatus: SaveStorageStatus;
   sdkState: PlatformSdkState;
+  sdkEnvironment: PlatformEnvironment;
+  platformDeviceType: PlatformDeviceType;
+  platformMuteAudio: boolean;
   save: SaveDataV1;
   selectedMode: ModeId;
   selectedLevelNumber: number;
@@ -56,6 +65,8 @@ export class GameStore {
   private fxListener: ((fx: VisualEffectEvent) => void) | null = null;
   private snapshot: AppStateSnapshot;
   private initialized = false;
+  /** Guards against sending gameplayStop merely on passive focus/tab visibility loss (Priority 1.5) */
+  private suppressNextStopNotification = false;
 
   constructor() {
     this.saveManager = new SaveManager();
@@ -76,12 +87,17 @@ export class GameStore {
       onLevelEnd: (summary) => this.handleLevelEnd(summary),
       onStateChange: (state) => {
         if (state === 'Playing') {
+          this.suppressNextStopNotification = false;
           this.platform.notifyGameplayStart();
           this.audio.startMusic();
         } else if (state === 'Paused' || state === 'Results' || state === 'ErrorRecovery') {
-          this.platform.notifyGameplayStop();
           if (state === 'Paused') {
             this.audio.stopMusic();
+          }
+          if (this.suppressNextStopNotification) {
+            this.suppressNextStopNotification = false;
+          } else {
+            this.platform.notifyGameplayStop();
           }
         }
         this.emitChange();
@@ -97,7 +113,11 @@ export class GameStore {
       loadingLabel: 'Validating configuration...',
       configErrors: [],
       saveWarning: loadOutcome.warning ?? null,
+      saveStorageStatus: loadOutcome.storageStatus,
       sdkState: this.platform.state,
+      sdkEnvironment: this.platform.environment,
+      platformDeviceType: this.platform.systemInfo.deviceType,
+      platformMuteAudio: this.platform.platformMuteAudio,
       save: loadOutcome.data,
       selectedMode: 'herbivores',
       selectedLevelNumber: loadOutcome.data.modes.herbivores.highestUnlockedLevel,
@@ -125,6 +145,10 @@ export class GameStore {
     this.snapshot = {
       ...this.snapshot,
       sdkState: this.platform.state,
+      sdkEnvironment: this.platform.environment,
+      platformDeviceType: this.platform.systemInfo.deviceType,
+      platformMuteAudio: this.platform.platformMuteAudio,
+      saveStorageStatus: this.saveManager.getStorageStatus(),
       hud: this.engine.getHudSnapshot(),
     };
     for (const listener of this.listeners) {
@@ -146,14 +170,9 @@ export class GameStore {
     if (this.initialized) return;
     this.initialized = true;
 
-    this.platform.notifyLoadingStart();
-    this.platform.setMuteListener((muted) => {
-      this.updateSettings({ musicMuted: muted, sfxMuted: muted });
-    });
-
     this.snapshot = {
       ...this.snapshot,
-      loadingProgress: 35,
+      loadingProgress: 25,
       loadingLabel: 'Checking 500 level configurations...',
     };
     this.emitChange();
@@ -173,46 +192,94 @@ export class GameStore {
 
     this.snapshot = {
       ...this.snapshot,
-      loadingProgress: 70,
-      loadingLabel: 'Initializing platform adapter...',
+      loadingProgress: 50,
+      loadingLabel: 'Initializing CrazyGames SDK...',
     };
     this.emitChange();
 
+    // Wire mute listener BEFORE init so initial muteAudio and future changes are always respected
+    this.platform.setMuteListener((muted) => {
+      this.audio.setPlatformMute(muted);
+      this.emitChange();
+    });
+
+    // Await SDK initialization during loading lifecycle (Priority 1.2)
     await this.platform.init();
+    this.platform.notifyLoadingStart();
+    this.audio.setPlatformMute(this.platform.platformMuteAudio);
+
+    this.snapshot = {
+      ...this.snapshot,
+      loadingProgress: 80,
+      loadingLabel: 'Syncing saved progress...',
+    };
+    this.emitChange();
+
+    // Connect CrazyGames Data Module to SaveManager & load safely (Priority 2)
+    this.saveManager.setPlatformDataProvider(this.platform);
+    const syncedOutcome = await this.saveManager.loadWithPlatformSync();
+    this.audio.applySettings(syncedOutcome.data.settings);
+    this.audio.setPlatformMute(this.platform.platformMuteAudio);
+    this.engine.weapons.setUnlockedWeapons(syncedOutcome.data.unlockedWeapons);
+    this.engine.weapons.selectWeapon(syncedOutcome.data.selectedWeapon);
+
     this.platform.notifyLoadingStop();
 
     this.snapshot = {
       ...this.snapshot,
+      save: syncedOutcome.data,
+      saveWarning: syncedOutcome.warning ?? null,
+      saveStorageStatus: syncedOutcome.storageStatus,
+      selectedLevelNumber: syncedOutcome.data.modes[this.snapshot.selectedMode].highestUnlockedLevel,
       loadingProgress: 100,
       loadingLabel: 'Ready',
       screen: 'menu',
     };
     this.emitChange();
 
-    // Pause automatically on document visibility loss / window blur (BFS-029)
+    // Freeze simulation safely when tab becomes hidden (BFS-029).
+    // Intentionally NO window.blur listener: never emit gameplayStop merely on focus loss (Priority 1.5).
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
-      window.addEventListener('blur', this.handleWindowBlur);
     }
   }
 
   private handleVisibilityChange = (): void => {
     if (document.hidden && this.engine.getState() === 'Playing') {
+      // Freeze local timers & simulation without emitting a spurious focus-loss gameplayStop
+      this.suppressNextStopNotification = true;
       this.engine.pause();
       this.emitChange();
     }
   };
 
-  private handleWindowBlur = (): void => {
-    if (this.engine.getState() === 'Playing') {
-      this.engine.pause();
-      this.emitChange();
+  private persistSave(updatedSave: SaveDataV1): void {
+    // Immediate local save for instant safety, then async CrazyGames Data Module sync
+    const localRes = this.saveManager.save(updatedSave);
+    this.snapshot = {
+      ...this.snapshot,
+      save: updatedSave,
+      saveWarning: localRes.warning ?? null,
+      saveStorageStatus: localRes.storageStatus,
+    };
+    this.emitChange();
+
+    if (this.platform.isDataModuleAvailable()) {
+      void this.saveManager.saveWithPlatformSync(updatedSave).then((syncRes) => {
+        this.snapshot = {
+          ...this.snapshot,
+          saveWarning: syncRes.warning ?? null,
+          saveStorageStatus: syncRes.storageStatus,
+        };
+        this.emitChange();
+      });
     }
-  };
+  }
 
   public navigate(screen: ScreenId): void {
     this.audio.playUiClick();
     if (screen !== 'gameplay') {
+      this.suppressNextStopNotification = false;
       this.platform.notifyGameplayStop();
       this.audio.stopMusic();
       if (this.engine.getState() === 'Playing') {
@@ -244,6 +311,7 @@ export class GameStore {
     const levelDef = getLevelDefinition(modeId, safeLevel);
 
     this.audio.playUiClick();
+    this.platform.notifyGameplayStop();
     this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
     this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
 
@@ -267,6 +335,7 @@ export class GameStore {
     const st = this.engine.getState();
     if (st === 'Playing') {
       this.audio.playUiClick();
+      this.suppressNextStopNotification = false;
       this.engine.pause();
       this.emitChange();
     } else if (st === 'Paused') {
@@ -305,13 +374,7 @@ export class GameStore {
       ...this.snapshot.save,
       selectedWeapon: weaponId,
     };
-    const writeRes = this.saveManager.save(updatedSave);
-    this.snapshot = {
-      ...this.snapshot,
-      save: updatedSave,
-      saveWarning: writeRes.warning ?? null,
-    };
-    this.emitChange();
+    this.persistSave(updatedSave);
     return true;
   }
 
@@ -321,22 +384,18 @@ export class GameStore {
       ...patch,
     };
     this.audio.applySettings(nextSettings);
+    this.audio.setPlatformMute(this.platform.platformMuteAudio);
     const updatedSave: SaveDataV1 = {
       ...this.snapshot.save,
       settings: nextSettings,
     };
-    const writeRes = this.saveManager.save(updatedSave);
-    this.snapshot = {
-      ...this.snapshot,
-      save: updatedSave,
-      saveWarning: writeRes.warning ?? null,
-    };
-    this.emitChange();
+    this.persistSave(updatedSave);
   }
 
   public resetProgress(): void {
     const fresh = this.saveManager.resetAllProgress();
     this.audio.applySettings(fresh.settings);
+    this.audio.setPlatformMute(this.platform.platformMuteAudio);
     this.engine.weapons.setUnlockedWeapons(fresh.unlockedWeapons);
     this.engine.weapons.selectWeapon(fresh.selectedWeapon);
     this.snapshot = {
@@ -348,6 +407,17 @@ export class GameStore {
       saveWarning: this.saveManager.getLastWarning(),
     };
     this.emitChange();
+
+    if (this.platform.isDataModuleAvailable()) {
+      void this.saveManager.saveWithPlatformSync(fresh).then((res) => {
+        this.snapshot = {
+          ...this.snapshot,
+          saveWarning: res.warning ?? null,
+          saveStorageStatus: res.storageStatus,
+        };
+        this.emitChange();
+      });
+    }
   }
 
   private handleLevelEnd(summary: LevelResultSummary): void {
@@ -364,15 +434,11 @@ export class GameStore {
     );
 
     this.engine.weapons.setUnlockedWeapons(updatedSave.unlockedWeapons);
-    const writeRes = this.saveManager.save(updatedSave);
-
     this.snapshot = {
       ...this.snapshot,
-      save: updatedSave,
       lastResult: enrichedResult,
-      saveWarning: writeRes.warning ?? null,
     };
-    this.emitChange();
+    this.persistSave(updatedSave);
   }
 }
 

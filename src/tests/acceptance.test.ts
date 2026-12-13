@@ -1,14 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
 import { AudioManager } from '../audio/audio-manager';
 import { DEFAULT_WORLD_CONFIG } from '../config/provisional-defaults';
-import type { LevelResultSummary, SpawnDirection } from '../config/types';
+import type { LevelResultSummary, ModeId, SpawnDirection } from '../config/types';
 import { validateConfigurations } from '../config/validator';
 import { ALL_LEVELS, getLevelDefinition } from '../data/levels';
 import { MODES } from '../data/modes';
 import { getTargetsForMode } from '../data/targets';
-import { BACKUP_SAVE_KEY, PRIMARY_SAVE_KEY, SaveManager, type StorageLike } from '../persistence/save-manager';
-import { createFreshSaveData } from '../persistence/save-schema';
-import { CrazyGamesAdapter } from '../platform/crazygames-adapter';
+import {
+  BACKUP_SAVE_KEY,
+  PLATFORM_DATA_KEY,
+  PRIMARY_SAVE_KEY,
+  SaveManager,
+  reconcileSaves,
+  type StorageLike,
+} from '../persistence/save-manager';
+import { computeSaveChecksum, createFreshSaveData } from '../persistence/save-schema';
+import {
+  CrazyGamesAdapter,
+  type CrazyGamesSettings,
+} from '../platform/crazygames-adapter';
 import { GameplayEngine } from '../systems/gameplay-engine';
 import { ProgressionManager } from '../systems/progression-manager';
 
@@ -384,15 +396,18 @@ describe('BlinkFireShot Acceptance Test Suite (BFS-001 .. BFS-036)', () => {
     expect(storage.getItem(BACKUP_SAVE_KEY)).not.toBeNull();
   });
 
-  it('BFS-032, BFS-033 & BFS-034: CrazyGamesAdapter standalone fallback, init error safety, and honest cloud failure', async () => {
+  it('BFS-032, BFS-033 & BFS-034: CrazyGamesAdapter standalone fallback, init error safety, and honest data-save failure', async () => {
     // Missing SDK -> standalone
     const standalone = new CrazyGamesAdapter(null);
     expect(await standalone.init()).toBe('not-detected');
-    const cloudRes = await standalone.saveCloud('save', '{}');
+    expect(standalone.environment).toBe('standalone');
+    expect(standalone.isDataModuleAvailable()).toBe(false);
+    const cloudRes = await standalone.saveData('save', '{}');
     expect(cloudRes.confirmed).toBe(false);
 
     // Throwing SDK -> non-fatal failed state
     const broken = new CrazyGamesAdapter({
+      environment: 'crazygames',
       init: () => Promise.reject(new Error('SDK network failure')),
       data: {
         setItem: () => Promise.reject(new Error('Quota error')),
@@ -400,11 +415,11 @@ describe('BlinkFireShot Acceptance Test Suite (BFS-001 .. BFS-036)', () => {
     });
     expect(await broken.init()).toBe('failed');
     expect(() => broken.notifyGameplayStart()).not.toThrow();
-    const failedCloud = await broken.saveCloud('save', '{}');
+    const failedCloud = await broken.saveData('save', '{}');
     expect(failedCloud.confirmed).toBe(false);
   });
 
-  it('BFS-036: Music and SFX mute settings operate independently', () => {
+  it('BFS-036 & CG-P1: Music/SFX independence + CrazyGames initial and dynamic muteAudio priority + systemInfo + lifecycle events', async () => {
     const audio = new AudioManager();
     audio.applySettings({
       musicVolume: 0.5,
@@ -412,8 +427,243 @@ describe('BlinkFireShot Acceptance Test Suite (BFS-001 .. BFS-036)', () => {
       musicMuted: true,
       sfxMuted: false,
     });
-    const st = audio.getState();
-    expect(st.musicMuted).toBe(true);
-    expect(st.sfxMuted).toBe(false);
+    expect(audio.getState().musicMuted).toBe(true);
+    expect(audio.getState().sfxMuted).toBe(false);
+
+    // Simulate CrazyGames SDK v3 with initial muteAudio=true, settings listener, systemInfo, lifecycle spies
+    const listenerHolder: { fn: ((s: CrazyGamesSettings) => void) | null } = { fn: null };
+    const gameplayStartSpy = vi.fn();
+    const gameplayStopSpy = vi.fn();
+
+    const adapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      game: {
+        settings: { muteAudio: true },
+        gameplayStart: gameplayStartSpy,
+        gameplayStop: gameplayStopSpy,
+        addSettingsChangeListener: (cb) => {
+          listenerHolder.fn = cb;
+        },
+        removeSettingsChangeListener: () => {
+          listenerHolder.fn = null;
+        },
+      },
+      user: {
+        getSystemInfo: async () => ({
+          countryCode: 'US',
+          applicationType: 'web',
+          device: { type: 'mobile' },
+        }),
+      },
+      data: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+    });
+
+    adapter.setMuteListener((muted) => audio.setPlatformMute(muted));
+    expect(await adapter.init()).toBe('ready');
+    expect(adapter.environment).toBe('crazygames');
+    expect(adapter.systemInfo.deviceType).toBe('mobile');
+    expect(adapter.platformMuteAudio).toBe(true);
+
+    // Platform muteAudio overrides in-game unmute!
+    audio.applySettings({
+      musicVolume: 0.8,
+      sfxVolume: 0.8,
+      musicMuted: false,
+      sfxMuted: false,
+    });
+    expect(audio.getState().effectiveMusicMuted).toBe(true);
+    expect(audio.getState().effectiveSfxMuted).toBe(true);
+
+    // Dynamic platform muteAudio change -> unmute restores player settings
+    listenerHolder.fn?.({ muteAudio: false });
+    expect(adapter.platformMuteAudio).toBe(false);
+    expect(audio.getState().effectiveMusicMuted).toBe(false);
+    expect(audio.getState().effectiveSfxMuted).toBe(false);
+
+    // Lifecycle idempotency: repeated gameplayStart does not duplicate calls
+    adapter.notifyGameplayStart();
+    adapter.notifyGameplayStart();
+    expect(gameplayStartSpy).toHaveBeenCalledTimes(1);
+    adapter.notifyGameplayStop();
+    adapter.notifyGameplayStop();
+    expect(gameplayStopSpy).toHaveBeenCalledTimes(1);
+    adapter.dispose();
+  });
+
+  it('CG-P2: SaveManager integrates CrazyGames Data Module, reconciles conflicts without data loss, and handles data-save failure honestly', async () => {
+    const localStorageMem = createMemoryStorage();
+    const cgDataMap = new Map<string, string>();
+
+    const cgAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: (k) => cgDataMap.get(k) ?? null,
+        setItem: (k, v) => {
+          cgDataMap.set(k, v);
+        },
+      },
+    });
+    await cgAdapter.init();
+
+    // Create divergent local save (Herbivores L12 cleared) and platform save (Fruits L25 cleared + Rapid Shooter unlocked)
+    const localSave = createFreshSaveData();
+    localSave.highestGlobalLevelCompleted = 12;
+    localSave.unlockedWeapons = ['basic-rifle', 'double-barrel'];
+    localSave.modes.herbivores.highestUnlockedLevel = 13;
+    localSave.modes.herbivores.completedLevels[12] = { bestScore: 2400, bestAccuracy: 88, completions: 1 };
+    const { checksum: _c1, ...localBase } = localSave;
+    localSave.checksum = computeSaveChecksum(localBase);
+
+    const platformSave = createFreshSaveData();
+    platformSave.highestGlobalLevelCompleted = 25;
+    platformSave.unlockedWeapons = ['basic-rifle', 'double-barrel', 'rapid-shooter'];
+    platformSave.modes.fruits.highestUnlockedLevel = 26;
+    platformSave.modes.fruits.completedLevels[25] = { bestScore: 4100, bestAccuracy: 92, completions: 2 };
+    const { checksum: _c2, ...platBase } = platformSave;
+    platformSave.checksum = computeSaveChecksum(platBase);
+
+    // Test direct reconciliation preserves BOTH campaigns and union of weapons
+    const reconciled = reconcileSaves(localSave, platformSave);
+    expect(reconciled.unlockedWeapons).toEqual(
+      expect.arrayContaining(['basic-rifle', 'double-barrel', 'rapid-shooter'])
+    );
+    expect(reconciled.modes.herbivores.completedLevels[12]?.bestScore).toBe(2400);
+    expect(reconciled.modes.fruits.completedLevels[25]?.bestScore).toBe(4100);
+    expect(reconciled.highestGlobalLevelCompleted).toBe(25);
+
+    // Test SaveManager end-to-end loadWithPlatformSync
+    localStorageMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(localSave));
+    cgDataMap.set(PLATFORM_DATA_KEY, JSON.stringify(platformSave));
+    const saveMgr = new SaveManager(localStorageMem, cgAdapter);
+    const loaded = await saveMgr.loadWithPlatformSync();
+    expect(loaded.source).toBe('merged');
+    expect(loaded.platformConfirmed).toBe(true);
+    expect(loaded.storageStatus).toBe('crazygames-confirmed');
+    expect(loaded.data.modes.herbivores.completedLevels[12]?.bestScore).toBe(2400);
+    expect(loaded.data.modes.fruits.completedLevels[25]?.bestScore).toBe(4100);
+
+    // Simulate CrazyGames Data Module write failure -> local backup succeeds, cloud sync NOT claimed
+    const failingAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('Platform write timeout');
+        },
+      },
+    });
+    await failingAdapter.init();
+    saveMgr.setPlatformDataProvider(failingAdapter);
+    const writeRes = await saveMgr.saveWithPlatformSync(loaded.data);
+    expect(writeRes.localSaved).toBe(true);
+    expect(writeRes.platformConfirmed).toBe(false);
+    expect(writeRes.storageStatus).toBe('crazygames-failed-local-fallback');
+    expect(writeRes.warning).toBeTruthy();
+  });
+
+  it('CG-P3 & CG-P4: SDK script order in index.html, no custom fullscreen in SettingsScreen, and generated levels marked pending-playtest', () => {
+    const rootDir = path.resolve(import.meta.dirname, '../..');
+    const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
+    const sdkIdx = html.indexOf('https://sdk.crazygames.com/crazygames-sdk-v3.js');
+    const mainIdx = html.indexOf('/src/main.tsx');
+    expect(sdkIdx).toBeGreaterThan(-1);
+    expect(mainIdx).toBeGreaterThan(sdkIdx);
+
+    const settingsSrc = fs.readFileSync(
+      path.join(rootDir, 'src/ui/screens/SettingsScreen.tsx'),
+      'utf-8'
+    );
+    expect(settingsSrc).not.toContain('requestFullscreen');
+    expect(settingsSrc).not.toContain('Toggle Fullscreen');
+
+    // Every auto-generated level must be marked pending-playtest (never falsely verified)
+    for (const lvl of ALL_LEVELS) {
+      expect(lvl.balanceMetadata.testStatus).toBe('pending-playtest');
+    }
+  });
+
+  it('CG-P5: Representative levels across all 5 modes run, tag targets, and complete cleanly under desktop & mobile inputs', () => {
+    const modes: ModeId[] = ['herbivores', 'carnivores', 'omnivores', 'fruits', 'vegetables'];
+    const sampleLevels = [1, 25, 50, 100];
+
+    for (const modeId of modes) {
+      for (const lvlNum of sampleLevels) {
+        let endedSummary: LevelResultSummary | null = null;
+        const engine = new GameplayEngine(
+          ['basic-rifle', 'double-barrel', 'rapid-shooter', 'advanced-shooter', 'elite-rifle'],
+          'basic-rifle',
+          DEFAULT_WORLD_CONFIG,
+          {
+            onLevelEnd: (s) => {
+              endedSummary = s;
+            },
+          }
+        );
+
+        const lvl = getLevelDefinition(modeId, lvlNum);
+        engine.loadLevel(lvl);
+        expect(engine.getState()).toBe('Ready');
+        engine.startPlaying();
+        expect(engine.getState()).toBe('Playing');
+
+        // Verify mobile rail drag clamps strictly on bottom rail
+        engine.gun.setHorizontalPosition(-500);
+        expect(engine.gun.x).toBe(DEFAULT_WORLD_CONFIG.railMinX);
+        expect(engine.gun.y).toBe(DEFAULT_WORLD_CONFIG.railY);
+        engine.gun.setHorizontalPosition(9999);
+        expect(engine.gun.x).toBe(DEFAULT_WORLD_CONFIG.railMaxX);
+        expect(engine.gun.y).toBe(DEFAULT_WORLD_CONFIG.railY);
+        engine.gun.setHorizontalPosition(640);
+
+        // Actively aim at and tag real spawned targets in the upper firing arc until level completes
+        let ticks = 0;
+        while (engine.getState() === 'Playing' && ticks < 2500) {
+          ticks += 1;
+
+          if (engine.weapons.getMagazineAmmo() === 0 && !engine.weapons.getIsReloading()) {
+            engine.weapons.startReload('Playing');
+          }
+
+          const activeTargets = engine.targets
+            .getActiveTargets()
+            .filter((t) => t.y < engine.gun.firingOriginY - 25 && t.x > 40 && t.x < DEFAULT_WORLD_CONFIG.width - 40);
+
+          if (activeTargets.length > 0) {
+            // Prioritize the lowest/closest-to-escape reachable target and slide rail beneath it
+            const target = activeTargets[0];
+            engine.gun.setHorizontalPosition(target.x);
+            // Predict brief travel lead based on projectile speed
+            const dist = Math.hypot(
+              target.x - engine.gun.firingOriginX,
+              target.y - engine.gun.firingOriginY
+            );
+            const flightSec = dist / engine.weapons.getCurrentWeapon().projectileSpeed;
+            const aimX = Math.max(40, Math.min(DEFAULT_WORLD_CONFIG.width - 40, target.x + target.vx * flightSec));
+            const aimY = Math.min(engine.gun.firingOriginY - 20, Math.max(40, target.y + target.vy * flightSec));
+
+            engine.step(35, {
+              moveDirection: 0,
+              aimWorldX: aimX,
+              aimWorldY: aimY,
+              fireTriggered: true,
+            });
+          } else {
+            engine.step(35, { moveDirection: 0 });
+          }
+        }
+
+        expect(endedSummary).not.toBeNull();
+        expect(endedSummary!.completed).toBe(true);
+        expect(endedSummary!.modeId).toBe(modeId);
+        expect(endedSummary!.levelNumber).toBe(lvlNum);
+      }
+    }
   });
 });
+

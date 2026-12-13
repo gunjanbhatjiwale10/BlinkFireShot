@@ -179,7 +179,7 @@ export interface LevelDefinition {
   balanceMetadata: {
     version: string;
     notes: string;
-    testStatus: 'verified' | 'provisional';
+    testStatus: 'generated' | 'pending-playtest' | 'qa-verified';
   };
   configurationVersion: string;
 }

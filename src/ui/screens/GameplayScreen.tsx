@@ -32,9 +32,24 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const phaserRef = useRef<PhaserMountHandle | null>(null);
   const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
+    // Priority 3.3: Prefer CrazyGames SDK systemInfo.device.type when available
+    if (state.platformDeviceType === 'mobile' || state.platformDeviceType === 'tablet') {
+      return true;
+    }
+    if (state.platformDeviceType === 'desktop') {
+      return false;
+    }
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
   });
+
+  useEffect(() => {
+    if (state.platformDeviceType === 'mobile' || state.platformDeviceType === 'tablet') {
+      setShowTouchControls(true);
+    } else if (state.platformDeviceType === 'desktop') {
+      setShowTouchControls(false);
+    }
+  }, [state.platformDeviceType]);
 
   useEffect(() => {
     const parent = containerRef.current;
@@ -69,10 +84,11 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
   const mode = MODE_MAP[hud.modeId];
   const levelDef = getLevelDefinition(hud.modeId, hud.levelNumber);
   const activeWeapon = WEAPON_MAP[hud.weaponId];
-  const isMuted = save.settings.sfxMuted && save.settings.musicMuted;
+  const isMuted = state.platformMuteAudio || (save.settings.sfxMuted && save.settings.musicMuted);
 
   const toggleAllAudio = () => {
-    const nextMuted = !isMuted;
+    if (state.platformMuteAudio) return;
+    const nextMuted = !(save.settings.sfxMuted && save.settings.musicMuted);
     gameStore.updateSettings({ musicMuted: nextMuted, sfxMuted: nextMuted });
   };
 
@@ -180,7 +196,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
       </div>
 
-      {/* Live Phaser 3 Canvas Area */}
+      {/* Live Phaser 4 Canvas Area */}
       <div className="relative flex-1 min-h-0 w-full flex items-center justify-center bg-[#060A12]">
         <div
           ref={containerRef}
