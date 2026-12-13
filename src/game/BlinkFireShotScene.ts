@@ -335,7 +335,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
     const obj = this.add
       .text(x, y, text, {
-        fontFamily: 'Outfit, sans-serif',
+        fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
         fontSize: '18px',
         fontStyle: 'bold',
         color,
@@ -764,5 +764,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     this.rings.length = 0;
     this.targetSprites.clear();
     this.targetSpritePool.length = 0;
+    this.activeTargetIds.clear();
+    this.hexColorCache.clear();
   }
 }

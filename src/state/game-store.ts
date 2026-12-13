@@ -280,6 +280,9 @@ export class GameStore {
     };
     this.emitChange();
 
+    // Enable mobile/Safari user-gesture audio unlock and interruption recovery
+    this.audio.installGestureUnlock();
+
     // Freeze simulation safely when tab becomes hidden (BFS-029) and flush any pending debounced settings save.
     // Intentionally NO window.blur listener: never emit gameplayStop merely on focus loss.
     if (typeof document !== 'undefined') {
@@ -329,6 +332,8 @@ export class GameStore {
         this.engine.pause();
         this.emitChange();
       }
+    } else {
+      this.audio.recoverFromInterruption();
     }
   };
 

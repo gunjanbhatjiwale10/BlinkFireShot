@@ -1,8 +1,8 @@
-# BlinkFireShot v1.0 (RC1)
+# BlinkFireShot v1.0 (PRC — Production Release Candidate)
 
-BlinkFireShot is a responsive 2D HTML5 precision arcade shooter built with **React 19**, **TypeScript**, **Phaser 4.3**, **Tailwind CSS v4**, and **Vite 8**, engineered for standalone browsers and **CrazyGames Basic Launch** evaluation.
+BlinkFireShot is a responsive 2D HTML5 precision arcade shooter built with **React 19**, **TypeScript**, **Phaser 4.3**, **Tailwind CSS v4**, and **Vite 8**, packaged for standalone browsers and **CrazyGames Basic Launch** submission.
 
-No backend servers, API keys, external ad networks, or paid services are required.
+No backend servers, API keys, external font CDNs, external ad networks, or paid services are required.
 
 ## Core Gameplay Rules
 
@@ -39,28 +39,34 @@ No backend servers, API keys, external ad networks, or paid services are require
 - **CrazyGames Environment**: Uses the **CrazyGames SDK v3 Data Module** (`blinkfireshot_save_v1`) as the sole authoritative store for both guest and logged-in players.
   - Classifies platform records explicitly into `EMPTY`, `VALID`, `CORRUPT`, `UNAVAILABLE`, and `ERROR`.
   - **Corrupt Save Protection**: A non-empty invalid platform record (`CORRUPT`) is preserved untouched, never overwritten automatically, and never replaced by stale LocalStorage data. Players can explicitly retry reading or initialize a fresh save in **Settings → Save Data**.
-  - **One-Time Legacy Migration**: Runs only when the platform record is `EMPTY` and the one-time migration marker (`blinkfireshot_legacy_migrated_v1`) is absent; failed migrations never destroy legacy local data.
+  - **One-Time Legacy Migration**: Runs only when the platform record is `EMPTY` and the one-time migration marker (`blinkfireshot_legacy_migrated_v1`) is absent; failed migrations never destroy legacy local data, and migration-marker write failures are logged in diagnostics and reported cleanly without losing the primary save.
   - **Honest Save-State Reporting & 1 MB Constraint**: Distinguishes local Data Module API acceptance (`SDK.data.setItem`) from asynchronous account cloud synchronization (which CrazyGames manages in the background without client-side cloud confirmation). Enforces the 1 MB per-game storage limit, debounces frequent settings slider edits, flushes immediately at level/weapon/reset checkpoints, and performs zero routine parallel `localStorage` writes.
   - **Submission Requirement**: **Progress Save** must be enabled in the CrazyGames Developer Portal submission settings for logged-in account synchronization via the Data Module.
 
-### CrazyGames HTML5 SDK v3 Lifecycle
-- Official script (`https://sdk.crazygames.com/crazygames-sdk-v3.js`) is loaded in `index.html` before application code.
-- `CrazyGamesAdapter` deduplicates concurrent/repeated `SDK.init()` calls, awaits initialization with a 10-second safety ceiling (falling back safely to standalone play if unavailable or unresponsive), wraps startup in `game.loadingStart()` / `game.loadingStop()`, emits idempotent `game.gameplayStart()` / `game.gameplayStop()` on gameplay transitions (never on passive tab switching), enforces initial and dynamic `game.settings.muteAudio` over in-game unmute, and reads `user.systemInfo` (`desktop`, `mobile`, `tablet`).
+### CrazyGames HTML5 SDK v3 Lifecycle & Audio Recovery
+- Official script (`https://sdk.crazygames.com/crazygames-sdk-v3.js`) is loaded in `index.html` before application code. Zero external font CDNs or third-party scripts are loaded.
+- `CrazyGamesAdapter` deduplicates concurrent/repeated `SDK.init()` calls, awaits initialization with a 10-second safety ceiling, ignores any late SDK resolution or rejection after timeout (zero state mutation, zero duplicate listeners, zero unhandled rejections), wraps startup in `game.loadingStart()` / `game.loadingStop()`, emits idempotent `game.gameplayStart()` / `game.gameplayStop()` on gameplay transitions (never on passive tab switching), enforces initial and dynamic `game.settings.muteAudio` over in-game unmute, and reads `user.systemInfo` (`desktop`, `mobile`, `tablet`).
+- `AudioManager` supports direct user-gesture unlock (`pointerdown`/`touchstart`/`keydown`) and automatic recovery from `suspended` and iOS Safari `interrupted` `AudioContext` states.
 - Zero custom fullscreen buttons, zero external ad networks, zero payment gateways, and zero paid services.
 
 ## Requirements & Build Commands
 
-- **Node.js**: 20+ (with `npm`)
+- **Node.js**: 20+ with canonical **`npm`** (`package-lock.json` is the sole lockfile)
 - **Environment variables**: None required.
 
 ```bash
-npm install      # Install dependencies
+npm ci           # Clean deterministic install from package-lock.json
 npm run dev      # Start local Vite dev server (http://localhost:3000)
 npm run lint     # Run TypeScript type check (tsc --noEmit)
-npm run test     # Run automated Vitest acceptance & regression suite
+npm run test     # Run automated Vitest acceptance & regression suite (25 suites)
 npm run build    # Generate production build in dist/ with relative asset paths (base: './')
 npm run preview  # Serve and preview the production dist/ bundle locally
 ```
+
+## Release & Submission Documentation
+- `RELEASE_NOTES.md` — v1.0 PRC changes, build verification commands, known limitations, and operator checklist.
+- `docs/CRAZYGAMES_SUBMISSION_METADATA.md` — CrazyGames Developer Portal metadata, controls, cover artwork dimensions, screenshot/video capture checklist, and legal/ownership status.
+- `submission-assets/covers/` — Original landscape (`16:9`), portrait (`2:3`), and square (`1:1`) cover artwork masters (kept outside `dist/`).
 
 ## Provisional Decisions (Configurable Defaults)
 - Target hit visuals default to non-lethal arcade-tag rings (`src/config/provisional-defaults.ts`).

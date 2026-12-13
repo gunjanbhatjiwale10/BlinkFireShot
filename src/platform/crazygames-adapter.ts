@@ -218,14 +218,22 @@ export class CrazyGamesAdapter implements PlatformAdapter {
     this._initError = null;
 
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+    let settled = false;
     try {
       if (typeof this.sdk.init === 'function') {
         const timeoutErr = new Error(
           `CrazyGames SDK initialization timed out after ${this.initTimeoutMs}ms`
         );
         const initCall = Promise.resolve().then(() => this.sdk!.init!());
+        // Swallow any late rejection if timeout wins the race so Node/browsers never emit UnhandledPromiseRejection
+        initCall.catch(() => {});
+
         const timeoutPromise = new Promise<void>((_, reject) => {
-          timeoutHandle = setTimeout(() => reject(timeoutErr), this.initTimeoutMs);
+          timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            reject(timeoutErr);
+          }, this.initTimeoutMs);
         });
 
         await Promise.race([initCall, timeoutPromise]);
@@ -235,9 +243,15 @@ export class CrazyGamesAdapter implements PlatformAdapter {
         }
       }
 
+      // Guard against late resolution after timeout or prior settlement
+      if (timedOut || settled) {
+        return this._state;
+      }
+
       this._environment = this.normalizeEnvironment(this.sdk.environment);
 
       if (this._environment === 'disabled') {
+        settled = true;
         this._state = 'unavailable';
         return this._state;
       }
@@ -269,20 +283,28 @@ export class CrazyGamesAdapter implements PlatformAdapter {
         if (!rawInfo && typeof this.sdk.user?.getSystemInfo === 'function') {
           rawInfo = await Promise.resolve(this.sdk.user.getSystemInfo());
         }
+        if (timedOut || settled) {
+          return this._state;
+        }
         this._systemInfo = this.normalizeSystemInfo(rawInfo);
       } catch {
         this._systemInfo = { deviceType: 'unknown' };
       }
 
+      settled = true;
       this._state = 'ready';
     } catch (err) {
       if (timeoutHandle !== null) {
         clearTimeout(timeoutHandle);
         timeoutHandle = null;
       }
+      if (settled) {
+        return this._state;
+      }
+      settled = true;
       const message = err instanceof Error ? err.message : 'SDK initialization failed';
       this._initError = message;
-      this._state = message.includes('timed out') ? 'timed-out' : 'failed';
+      this._state = timedOut ? 'timed-out' : 'failed';
       this._environment = 'standalone';
     }
 

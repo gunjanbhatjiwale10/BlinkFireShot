@@ -15,6 +15,81 @@ export class AudioManager {
   private musicIntervalId: number | null = null;
   private musicStep = 0;
   private isPlayingMusic = false;
+  private gestureUnlockInstalled = false;
+  private contextStateListenerAttached = false;
+  private needsGestureRecovery = false;
+
+  private readonly handleUserGesture = (): void => {
+    this.unlockFromUserGesture();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && !document.hidden) {
+      this.recoverFromInterruption();
+    }
+  };
+
+  private readonly handleContextStateChange = (): void => {
+    if (!this.ctx) return;
+    const state = this.ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      this.needsGestureRecovery = true;
+    } else if (state === 'running') {
+      this.needsGestureRecovery = false;
+    }
+  };
+
+  /**
+   * Installs lightweight user-gesture and visibility listeners so iOS Safari and mobile browsers
+   * can directly unlock and recover the Web Audio context after autoplay blocks or OS interruptions.
+   */
+  public installGestureUnlock(): void {
+    if (this.gestureUnlockInstalled || typeof window === 'undefined') return;
+    this.gestureUnlockInstalled = true;
+    window.addEventListener('pointerdown', this.handleUserGesture, { passive: true });
+    window.addEventListener('touchstart', this.handleUserGesture, { passive: true });
+    window.addEventListener('keydown', this.handleUserGesture, { passive: true });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+  }
+
+  /** Direct user-gesture audio unlock/resume path (safe for Safari and mobile browsers). */
+  public unlockFromUserGesture(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const state = ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted' || this.needsGestureRecovery) {
+      try {
+        void ctx.resume().then(() => {
+          this.needsGestureRecovery = false;
+        }).catch(() => {});
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
+  /** Attempts non-blocking recovery after an OS audio interruption or foreground return. */
+  public recoverFromInterruption(): void {
+    if (!this.ctx) return;
+    const state = this.ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      this.needsGestureRecovery = true;
+      try {
+        void this.ctx.resume().then(() => {
+          this.needsGestureRecovery = false;
+        }).catch(() => {});
+      } catch {
+        // Will retry on next direct user gesture
+      }
+    }
+  }
+
+  public getAudioContextState(): AudioContextState | 'interrupted' | 'uninitialized' {
+    if (!this.ctx) return 'uninitialized';
+    return this.ctx.state as AudioContextState | 'interrupted';
+  }
 
   public applySettings(settings: Pick<PlayerSettings, 'musicVolume' | 'sfxVolume' | 'musicMuted' | 'sfxMuted'>): void {
     this.musicVolume = Math.max(0, Math.min(1, settings.musicVolume));
@@ -74,8 +149,13 @@ export class AudioManager {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
+        if (typeof this.ctx.addEventListener === 'function' && !this.contextStateListenerAttached) {
+          this.ctx.addEventListener('statechange', this.handleContextStateChange);
+          this.contextStateListenerAttached = true;
+        }
       }
-      if (this.ctx.state === 'suspended') {
+      const state = this.ctx.state as string;
+      if (state === 'suspended' || state === 'interrupted') {
         void this.ctx.resume().catch(() => {});
       }
       return this.ctx;
@@ -247,7 +327,20 @@ export class AudioManager {
 
   public dispose(): void {
     this.stopMusic();
+    if (this.gestureUnlockInstalled && typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.handleUserGesture);
+      window.removeEventListener('touchstart', this.handleUserGesture);
+      window.removeEventListener('keydown', this.handleUserGesture);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+      }
+      this.gestureUnlockInstalled = false;
+    }
     if (this.ctx) {
+      if (typeof this.ctx.removeEventListener === 'function' && this.contextStateListenerAttached) {
+        this.ctx.removeEventListener('statechange', this.handleContextStateChange);
+      }
+      this.contextStateListenerAttached = false;
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }

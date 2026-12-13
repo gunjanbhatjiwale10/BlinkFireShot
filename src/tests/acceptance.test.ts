@@ -1100,4 +1100,344 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
       }
     }
   });
+
+  // =========================================================================
+  // v1.0 PRC — FINAL HARDENING TESTS (SECTIONS 3.1, 3.3, 4, 5, 6.3, 8)
+  // =========================================================================
+
+  it('PRC-P0-3.1: Migration-marker write failures are logged & reported cleanly without losing primary save or breaking restart recovery', async () => {
+    const localMem = createMemoryStorage();
+    const cgDataMap = new Map<string, string>();
+
+    const legacy = createFreshSaveData();
+    legacy.highestGlobalLevelCompleted = 12;
+    legacy.unlockedWeapons = ['basic-rifle', 'double-barrel'];
+    legacy.selectedWeapon = 'double-barrel';
+    legacy.modes.herbivores.highestUnlockedLevel = 13;
+    legacy.modes.herbivores.completedLevels[12] = { bestScore: 2200, bestAccuracy: 88, completions: 1 };
+    signSaveRecord(legacy);
+    localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(legacy));
+    localMem.setCalls.length = 0;
+
+    // Platform adapter where primary save writes succeed, but migration-marker writes fail
+    const markerFailAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: (k) => cgDataMap.get(k) ?? null,
+        setItem: (k, v) => {
+          if (k === PLATFORM_MIGRATION_MARKER_KEY) {
+            throw new Error('Marker write quota/transient failure');
+          }
+          cgDataMap.set(k, v);
+        },
+      },
+    });
+    await markerFailAdapter.init();
+
+    // 1. Legacy migration succeeds for primary save while logging & warning on marker write failure
+    const mgr = new SaveManager(localMem, markerFailAdapter);
+    const migRes = await mgr.initializePersistence('crazygames', markerFailAdapter);
+    expect(migRes.platformSaveState).toBe('VALID');
+    expect(migRes.migratedLegacySave).toBe(true);
+    expect(migRes.platformApiAccepted).toBe(true);
+    expect(migRes.warning).toContain('migration marker');
+    expect(mgr.getDiagnostics().some((d) => d.code === 'PLATFORM_MIGRATION_MARKER_FAILED')).toBe(true);
+
+    // 2. Restart mid-operation / reload: because primary save is now VALID, restart loads platform save cleanly without re-migrating
+    const mgrAfterRestart = new SaveManager(localMem, markerFailAdapter);
+    const reloadRes = await mgrAfterRestart.initializePersistence('crazygames', markerFailAdapter);
+    expect(reloadRes.platformSaveState).toBe('VALID');
+    expect(reloadRes.source).toBe('platform');
+    expect(reloadRes.migratedLegacySave).toBe(false);
+    expect(reloadRes.data.highestGlobalLevelCompleted).toBe(12);
+    expect(localMem.setCalls).toHaveLength(0);
+
+    // 3. Corrupt recovery start-fresh + resetActive both log marker write failure while keeping primary write valid
+    cgDataMap.set(PLATFORM_DATA_KEY, '{corrupt_record');
+    const corruptCheck = await mgrAfterRestart.initializePersistence('crazygames', markerFailAdapter);
+    expect(corruptCheck.platformSaveState).toBe('CORRUPT');
+
+    const recovered = await mgrAfterRestart.recoverCorruptPlatformSave('start-fresh');
+    expect(recovered.platformSaveState).toBe('VALID');
+    expect(recovered.platformApiAccepted).toBe(true);
+    expect(recovered.warning).toContain('migration marker');
+    expect(
+      mgrAfterRestart.getDiagnostics().some((d) => d.code === 'PLATFORM_MIGRATION_MARKER_FAILED')
+    ).toBe(true);
+
+    const resetOutcome = await mgrAfterRestart.resetActive();
+    expect(resetOutcome.success).toBe(true);
+    expect(resetOutcome.platformApiAccepted).toBe(true);
+    expect(resetOutcome.warning).toContain('migration marker');
+  });
+
+  it('PRC-P0-3.3: All 7 SDK initialization scenarios including late resolution & late rejection after timeout', async () => {
+    // 1. Immediate initialization
+    const immInit = vi.fn(() => {});
+    const immAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: immInit,
+      game: { settings: { muteAudio: false } },
+    });
+    expect(await immAdapter.init()).toBe('ready');
+    expect(immAdapter.isCrazyGamesEnvironment()).toBe(true);
+    expect(immInit).toHaveBeenCalledTimes(1);
+
+    // 2. Slow initialization (within timeout ceiling)
+    const slowAdapter = new CrazyGamesAdapter(
+      {
+        environment: 'crazygames',
+        init: () => new Promise<void>((resolve) => setTimeout(resolve, 60)),
+      },
+      { initTimeoutMs: 300 }
+    );
+    expect(await slowAdapter.init()).toBe('ready');
+
+    // 3. Initialization timeout (never resolves)
+    const timeoutAdapter = new CrazyGamesAdapter(
+      {
+        environment: 'crazygames',
+        init: () => new Promise<void>(() => {}),
+      },
+      { initTimeoutMs: 55 }
+    );
+    expect(await timeoutAdapter.init()).toBe('timed-out');
+    expect(timeoutAdapter.environment).toBe('standalone');
+
+    // 4. Initialization failure (rejects with error)
+    const failAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {
+        throw new Error('SDK bootstrap failed');
+      },
+    });
+    expect(await failAdapter.init()).toBe('failed');
+    expect(failAdapter.environment).toBe('standalone');
+    expect(failAdapter.isCrazyGamesEnvironment()).toBe(false);
+    expect(failAdapter.initError).toContain('SDK bootstrap failed');
+
+    // 5a. Late resolution AFTER timeout MUST NOT mutate state, attach listeners, or trigger mute callbacks
+    let resolveLate!: () => void;
+    const lateAddSettingsListener = vi.fn();
+    const lateMuteCallback = vi.fn();
+    const lateLoadingStart = vi.fn();
+    const lateGameplayStart = vi.fn();
+
+    const lateResolveAdapter = new CrazyGamesAdapter(
+      {
+        environment: 'crazygames',
+        init: () =>
+          new Promise<void>((resolve) => {
+            resolveLate = resolve;
+          }),
+        game: {
+          settings: { muteAudio: true },
+          addSettingsChangeListener: lateAddSettingsListener,
+          loadingStart: lateLoadingStart,
+          gameplayStart: lateGameplayStart,
+        },
+      },
+      { initTimeoutMs: 55 }
+    );
+    lateResolveAdapter.setMuteListener(lateMuteCallback);
+
+    const lateTimeoutState = await lateResolveAdapter.init();
+    expect(lateTimeoutState).toBe('timed-out');
+    expect(lateResolveAdapter.environment).toBe('standalone');
+
+    // Now resolve the SDK late AFTER timeout has already settled!
+    resolveLate();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(lateResolveAdapter.state).toBe('timed-out');
+    expect(lateResolveAdapter.environment).toBe('standalone');
+    expect(lateResolveAdapter.isCrazyGamesEnvironment()).toBe(false);
+    expect(lateResolveAdapter.platformMuteAudio).toBe(false);
+    expect(lateAddSettingsListener).not.toHaveBeenCalled();
+    expect(lateMuteCallback).not.toHaveBeenCalled();
+
+    // Lifecycle calls remain safe no-ops after timeout
+    lateResolveAdapter.notifyLoadingStart();
+    lateResolveAdapter.notifyGameplayStart();
+    expect(lateLoadingStart).not.toHaveBeenCalled();
+    expect(lateGameplayStart).not.toHaveBeenCalled();
+
+    // 5b. Late rejection AFTER timeout MUST NOT trigger UnhandledPromiseRejection or overwrite timed-out state
+    let rejectLate!: (err: Error) => void;
+    const lateRejectAdapter = new CrazyGamesAdapter(
+      {
+        environment: 'crazygames',
+        init: () =>
+          new Promise<void>((_, reject) => {
+            rejectLate = reject;
+          }),
+      },
+      { initTimeoutMs: 55 }
+    );
+    expect(await lateRejectAdapter.init()).toBe('timed-out');
+    rejectLate(new Error('Late network drop'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(lateRejectAdapter.state).toBe('timed-out');
+    expect(lateRejectAdapter.environment).toBe('standalone');
+
+    // 6. Concurrent initialization calls -> single SDK.init invocation
+    const concInit = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 40)));
+    const concAdapter = new CrazyGamesAdapter({ environment: 'crazygames', init: concInit });
+    const concResults = await Promise.all([
+      concAdapter.init(),
+      concAdapter.init(),
+      concAdapter.init(),
+    ]);
+    expect(concResults).toEqual(['ready', 'ready', 'ready']);
+    expect(concInit).toHaveBeenCalledTimes(1);
+
+    // 7. Repeated sequential initialization calls -> single SDK.init invocation
+    expect(await concAdapter.init()).toBe('ready');
+    expect(await concAdapter.init()).toBe('ready');
+    expect(concInit).toHaveBeenCalledTimes(1);
+  });
+
+  it('PRC-P1-6.3: AudioManager supports mobile/Safari direct user-gesture unlock and AudioContext interruption recovery', async () => {
+    const stateListeners: Array<() => void> = [];
+    const resumeSpy = vi.fn(async function (this: { state: string }) {
+      this.state = 'running';
+      for (const fn of stateListeners) fn();
+    });
+    const closeSpy = vi.fn(async () => {});
+
+    class MockAudioContext {
+      public state: string = 'suspended';
+      public currentTime = 0;
+      public destination = {};
+      public resume = resumeSpy;
+      public close = closeSpy;
+      public addEventListener = vi.fn((evt: string, fn: () => void) => {
+        if (evt === 'statechange') stateListeners.push(fn);
+      });
+      public removeEventListener = vi.fn();
+      public createOscillator = vi.fn(() => ({
+        type: 'sine',
+        frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      }));
+      public createGain = vi.fn(() => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }));
+    }
+
+    const windowEvents = new Map<string, Set<() => void>>();
+    const mockWindow = {
+      AudioContext: MockAudioContext,
+      addEventListener: vi.fn((evt: string, fn: () => void) => {
+        if (!windowEvents.has(evt)) windowEvents.set(evt, new Set());
+        windowEvents.get(evt)!.add(fn);
+      }),
+      removeEventListener: vi.fn((evt: string, fn: () => void) => {
+        windowEvents.get(evt)?.delete(fn);
+      }),
+      setInterval: globalThis.setInterval,
+      clearInterval: globalThis.clearInterval,
+    };
+
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = mockWindow;
+
+    try {
+      const audio = new AudioManager();
+      expect(audio.getAudioContextState()).toBe('uninitialized');
+
+      audio.installGestureUnlock();
+      expect(mockWindow.addEventListener).toHaveBeenCalledWith(
+        'pointerdown',
+        expect.any(Function),
+        { passive: true }
+      );
+      expect(mockWindow.addEventListener).toHaveBeenCalledWith(
+        'touchstart',
+        expect.any(Function),
+        { passive: true }
+      );
+
+      // Direct user gesture creates and resumes suspended AudioContext
+      audio.unlockFromUserGesture();
+      expect(resumeSpy).toHaveBeenCalled();
+      expect(audio.getAudioContextState()).toBe('running');
+
+      // Simulate iOS Safari 'interrupted' statechange and recovery
+      const internalCtx = (audio as unknown as { ctx: { state: string } }).ctx;
+      internalCtx.state = 'interrupted';
+      for (const fn of stateListeners) fn();
+      expect(audio.getAudioContextState()).toBe('interrupted');
+
+      resumeSpy.mockClear();
+      audio.recoverFromInterruption();
+      expect(resumeSpy).toHaveBeenCalledTimes(1);
+      expect(audio.getAudioContextState()).toBe('running');
+
+      audio.dispose();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(audio.getAudioContextState()).toBe('uninitialized');
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+  });
+
+  it('PRC-P1-5 & 8: Explicit failure paths, paused-only weapon switch guard, zero external fonts, and single canonical lockfile', () => {
+    // 1. Explicit escape failure triggers exactly once
+    let endCount = 0;
+    let lastSummary: LevelResultSummary | null = null;
+    const engine = new GameplayEngine(['basic-rifle', 'double-barrel'], 'basic-rifle', DEFAULT_WORLD_CONFIG, {
+      onLevelEnd: (s) => {
+        endCount += 1;
+        lastSummary = s;
+      },
+    });
+    const lvl1 = getLevelDefinition('herbivores', 1);
+    engine.loadLevel(lvl1);
+    engine.startPlaying();
+
+    // Weapon switch blocked during active Playing, allowed while Paused
+    expect(engine.switchWeapon('double-barrel')).toBe(false);
+    engine.pause();
+    expect(engine.switchWeapon('double-barrel')).toBe(true);
+    expect(engine.weapons.getCurrentWeaponId()).toBe('double-barrel');
+    engine.resume();
+
+    // Advance timer past level timeLimitSec to verify explicit timeout failure fires once
+    const maxSteps = Math.ceil(((lvl1.objectives.timeLimitSec ?? 90) * 1000) / 45) + 5;
+    for (let i = 0; i < maxSteps && engine.getState() === 'Playing'; i++) {
+      engine.step(45, { moveDirection: 0 });
+    }
+    expect(engine.getState()).toBe('Results');
+    expect(endCount).toBe(1);
+    expect(lastSummary).not.toBeNull();
+    expect(lastSummary!.completed).toBe(false);
+    expect(lastSummary!.failureReason).toBeDefined();
+
+    // Additional steps after level end never fire duplicate end callbacks
+    engine.step(45, { moveDirection: 0, fireTriggered: true, grenadeTriggered: true });
+    expect(endCount).toBe(1);
+
+    // 2. Build hygiene: single canonical lockfile (package-lock.json only, no bun.lock) & zero external fonts
+    const rootDir = path.resolve(import.meta.dirname, '../..');
+    expect(fs.existsSync(path.join(rootDir, 'package-lock.json'))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'bun.lock'))).toBe(false);
+
+    const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
+    expect(html).not.toContain('fonts.googleapis.com');
+    expect(html).not.toContain('fonts.gstatic.com');
+    expect(html).toContain('https://sdk.crazygames.com/crazygames-sdk-v3.js');
+  });
 });

@@ -49,6 +49,7 @@ export interface SaveDiagnosticEntry {
     | 'PLATFORM_SIZE_LIMIT_EXCEEDED'
     | 'PLATFORM_WRITE_LOCKED_CORRUPT'
     | 'PLATFORM_MIGRATION_FAILED'
+    | 'PLATFORM_MIGRATION_MARKER_FAILED'
     | 'PLATFORM_CORRUPT_RECOVERED'
     | 'STANDALONE_BACKUP_RECOVERED'
     | 'STANDALONE_STORAGE_ERROR';
@@ -209,6 +210,32 @@ export class SaveManager {
     if (this.diagnostics.length > 25) {
       this.diagnostics.shift();
     }
+  }
+
+  /**
+   * Writes the one-time legacy migration marker and explicitly checks confirmation.
+   * Primary platform saves remain valid even if the marker write fails, while the failure
+   * is logged in diagnostics and surfaced as a non-fatal warning.
+   */
+  private async persistMigrationMarker(
+    context: string
+  ): Promise<{ confirmed: boolean; warning?: string }> {
+    if (!this.platformProvider || !this.platformProvider.isDataModuleAvailable()) {
+      const detail = `Migration marker write skipped (${context}): Data Module unavailable.`;
+      this.recordDiagnostic('PLATFORM_MIGRATION_MARKER_FAILED', this.lastPlatformSaveState, detail);
+      return { confirmed: false, warning: detail };
+    }
+    const markerRes = await this.platformProvider.saveData(PLATFORM_MIGRATION_MARKER_KEY, '1');
+    if (markerRes.confirmed) {
+      return { confirmed: true };
+    }
+    const warning = `Save data was accepted by CrazyGames Data Module, but writing the migration marker (${context}) failed. Your saved progress remains intact.`;
+    this.recordDiagnostic(
+      'PLATFORM_MIGRATION_MARKER_FAILED',
+      'VALID',
+      `${context}: ${markerRes.error ?? 'Migration marker write failed'}`
+    );
+    return { confirmed: false, warning };
   }
 
   private resolveBrowserStorage(): StorageLike | null {
@@ -419,9 +446,9 @@ export class SaveManager {
         this.lastKnownGood = signedLegacy;
 
         if (writeRes.confirmed) {
-          // Record one-time migration marker (best-effort) without destroying legacy local data on error
-          await this.platformProvider.saveData(PLATFORM_MIGRATION_MARKER_KEY, '1');
-          this.lastWarning = null;
+          // Record one-time migration marker and log/surface any marker write failure without losing primary save
+          const markerOutcome = await this.persistMigrationMarker('legacy-migration');
+          this.lastWarning = markerOutcome.warning ?? null;
           this.lastPlatformSaveState = 'VALID';
           this.lastSyncStatus = 'accepted-local-api';
           this.lastStorageStatus = 'crazygames-migrated-local-api';
@@ -437,6 +464,7 @@ export class SaveManager {
             storageAvailable: true,
             storageStatus: 'crazygames-migrated-local-api',
             platformApiAccepted: true,
+            warning: markerOutcome.warning,
           };
         }
 
@@ -474,8 +502,8 @@ export class SaveManager {
     this.lastKnownGood = fresh;
 
     if (initWrite.confirmed) {
-      await this.platformProvider.saveData(PLATFORM_MIGRATION_MARKER_KEY, '1');
-      this.lastWarning = null;
+      const markerOutcome = await this.persistMigrationMarker('fresh-init');
+      this.lastWarning = markerOutcome.warning ?? null;
       this.lastPlatformSaveState = 'VALID';
       this.lastSyncStatus = 'accepted-local-api';
       this.lastStorageStatus = 'crazygames-local-api-accepted';
@@ -491,6 +519,7 @@ export class SaveManager {
         storageAvailable: true,
         storageStatus: 'crazygames-local-api-accepted',
         platformApiAccepted: true,
+        warning: markerOutcome.warning,
       };
     }
 
@@ -586,11 +615,11 @@ export class SaveManager {
       };
     }
 
-    await this.platformProvider.saveData(PLATFORM_MIGRATION_MARKER_KEY, '1');
+    const markerOutcome = await this.persistMigrationMarker('corrupt-recovery');
     this.corruptPlatformRecordRaw = null;
     this.platformWriteLockedByCorruptSave = false;
     this.lastKnownGood = fresh;
-    this.lastWarning = null;
+    this.lastWarning = markerOutcome.warning ?? null;
     this.lastPlatformSaveState = 'VALID';
     this.lastSyncStatus = 'accepted-local-api';
     this.lastStorageStatus = 'crazygames-local-api-accepted';
@@ -612,6 +641,7 @@ export class SaveManager {
       storageAvailable: true,
       storageStatus: 'crazygames-local-api-accepted',
       platformApiAccepted: true,
+      warning: markerOutcome.warning,
     };
   }
 
@@ -1054,13 +1084,13 @@ export class SaveManager {
       };
     }
 
-    await this.platformProvider.saveData(PLATFORM_MIGRATION_MARKER_KEY, '1');
+    const markerOutcome = await this.persistMigrationMarker('reset-active');
     this.clearLegacyStandaloneKeysBestEffort();
 
     this.corruptPlatformRecordRaw = null;
     this.platformWriteLockedByCorruptSave = false;
     this.lastKnownGood = fresh;
-    this.lastWarning = null;
+    this.lastWarning = markerOutcome.warning ?? null;
     this.lastPlatformSaveState = 'VALID';
     this.lastSyncStatus = 'accepted-local-api';
     this.lastStorageStatus = 'crazygames-local-api-accepted';
@@ -1072,6 +1102,7 @@ export class SaveManager {
       platformApiAccepted: true,
       syncStatus: 'accepted-local-api',
       storageStatus: 'crazygames-local-api-accepted',
+      warning: markerOutcome.warning,
     };
   }
 
