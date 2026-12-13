@@ -1,6 +1,8 @@
-# BlinkFireShot v1.0
+# BlinkFireShot v1.0 (RC1)
 
-BlinkFireShot is a responsive 2D HTML5 precision arcade shooter built with **React 19**, **TypeScript**, **Phaser 4.3**, **Tailwind CSS v4**, and **Vite 8**, engineered for standalone browser play and **CrazyGames Basic Launch** evaluation.
+BlinkFireShot is a responsive 2D HTML5 precision arcade shooter built with **React 19**, **TypeScript**, **Phaser 4.3**, **Tailwind CSS v4**, and **Vite 8**, engineered for standalone browsers and **CrazyGames Basic Launch** evaluation.
+
+No backend servers, API keys, external ad networks, or paid services are required.
 
 ## Core Gameplay Rules
 
@@ -10,10 +12,10 @@ BlinkFireShot is a responsive 2D HTML5 precision arcade shooter built with **Rea
 - **360° Target Spawns with Lower-Origin Fairness**: Targets spawn from top, bottom, left, right, and diagonal directions. Lower-origin targets arc upward into the reachable upper firing region before becoming escapable threats.
 - **Five Modes & 500 Data-Driven Levels**:
   - `Herbivores` (6 targets), `Carnivores` (6 targets), `Omnivores` (5 targets), `Fruits` (8 targets), `Vegetables` (8 targets)
-  - 100 generated levels per mode (`500` total) loaded through one reusable level runner; generated levels are labeled `pending-playtest` until manually playtested.
-- **Five Progression Weapons**: Basic Rifle (Lv 1), Double Barrel (Lv 10, alternating barrels — still strictly 1 projectile per shot), Rapid Shooter (Lv 25, hold-repeat fires individual 1-projectile events), Advanced Shooter (Lv 50), Elite Rifle (Lv 100).
+  - 100 generated levels per mode (`500` total) loaded through one reusable level runner; generated levels remain labeled `pending-playtest` until manually playtested.
+- **Five Progression Weapons**: Basic Rifle (Lv 1), Double Barrel (Lv 10, alternating barrels — strictly 1 projectile per shot), Rapid Shooter (Lv 25, hold-repeat fires separate 1-projectile events), Advanced Shooter (Lv 50), Elite Rifle (Lv 100).
 - **Limited-Radius Grenade System**: Crowd-control resource capped at 5 grenades, strictly bounded explosion radius, anti-exploit guards, and separate scoring excluded from individual shooting accuracy.
-- **Non-Lethal Arcade-Tag Presentation**: Provisional creative default using clean impact rings and floating score popups (no gore or graphic violence).
+- **Non-Lethal Arcade-Tag Presentation**: Provisional creative default using clean impact rings and floating score popups.
 
 ## Controls
 
@@ -30,21 +32,26 @@ BlinkFireShot is a responsive 2D HTML5 precision arcade shooter built with **Rea
 - **Aim**: Touch upper playfield (upper 180° arc)
 - **Fire / Reload / Grenade / Pause**: Dedicated separated touch action buttons
 
-## Architecture & Platform Integration
+## Persistence & CrazyGames SDK v3 Integration
 
 ### Strictly Separated Persistence
 - **Standalone Browser Environment**: Uses browser `localStorage` with primary save (`blinkfireshot_save_v1_primary`), last-known-good backup (`blinkfireshot_save_v1_backup`), checksum verification, schema migration (`v0` → `v1`), corruption recovery, and non-destructive error handling.
-- **CrazyGames Environment**: Uses the **CrazyGames SDK v3 Data Module** (`blinkfireshot_save_v1`) as the sole authoritative save store for both guest and logged-in players.
-  - Performs **no** routine parallel `localStorage` writes and **no** stale local reconciliation over an existing platform save.
-  - Performs a controlled **one-time migration** from a valid legacy standalone save only when no platform save exists, confirming the platform write before reporting success.
-  - On Data Module read/write failure, keeps gameplay active in session memory with a visible warning and never claims progress was saved.
+- **CrazyGames Environment**: Uses the **CrazyGames SDK v3 Data Module** (`blinkfireshot_save_v1`) as the sole authoritative store for both guest and logged-in players.
+  - Classifies platform records explicitly into `EMPTY`, `VALID`, `CORRUPT`, `UNAVAILABLE`, and `ERROR`.
+  - **Corrupt Save Protection**: A non-empty invalid platform record (`CORRUPT`) is preserved untouched, never overwritten automatically, and never replaced by stale LocalStorage data. Players can explicitly retry reading or initialize a fresh save in **Settings → Save Data**.
+  - **One-Time Legacy Migration**: Runs only when the platform record is `EMPTY` and the one-time migration marker (`blinkfireshot_legacy_migrated_v1`) is absent; failed migrations never destroy legacy local data.
+  - **Honest Save-State Reporting & 1 MB Constraint**: Distinguishes local Data Module API acceptance (`SDK.data.setItem`) from asynchronous account cloud synchronization (which CrazyGames manages in the background without client-side cloud confirmation). Enforces the 1 MB per-game storage limit, debounces frequent settings slider edits, flushes immediately at level/weapon/reset checkpoints, and performs zero routine parallel `localStorage` writes.
+  - **Submission Requirement**: **Progress Save** must be enabled in the CrazyGames Developer Portal submission settings for logged-in account synchronization via the Data Module.
 
 ### CrazyGames HTML5 SDK v3 Lifecycle
 - Official script (`https://sdk.crazygames.com/crazygames-sdk-v3.js`) is loaded in `index.html` before application code.
-- `CrazyGamesAdapter` awaits `SDK.init()`, wraps startup initialization with `game.loadingStart()` / `game.loadingStop()`, emits idempotent `game.gameplayStart()` / `game.gameplayStop()` on actual gameplay state transitions (never on passive window focus loss), respects initial and dynamic `game.settings.muteAudio` with strict priority over in-game unmute, and reads `user.systemInfo` (`desktop`, `mobile`, `tablet`) for device-specific controls.
-- No custom fullscreen button, no third-party ad networks, no paid APIs, and no external monetization.
+- `CrazyGamesAdapter` deduplicates concurrent/repeated `SDK.init()` calls, awaits initialization with a 10-second safety ceiling (falling back safely to standalone play if unavailable or unresponsive), wraps startup in `game.loadingStart()` / `game.loadingStop()`, emits idempotent `game.gameplayStart()` / `game.gameplayStop()` on gameplay transitions (never on passive tab switching), enforces initial and dynamic `game.settings.muteAudio` over in-game unmute, and reads `user.systemInfo` (`desktop`, `mobile`, `tablet`).
+- Zero custom fullscreen buttons, zero external ad networks, zero payment gateways, and zero paid services.
 
-## Development & Build Commands
+## Requirements & Build Commands
+
+- **Node.js**: 20+ (with `npm`)
+- **Environment variables**: None required.
 
 ```bash
 npm install      # Install dependencies
@@ -52,7 +59,7 @@ npm run dev      # Start local Vite dev server (http://localhost:3000)
 npm run lint     # Run TypeScript type check (tsc --noEmit)
 npm run test     # Run automated Vitest acceptance & regression suite
 npm run build    # Generate production build in dist/ with relative asset paths (base: './')
-npm run preview  # Preview the production dist/ bundle locally
+npm run preview  # Serve and preview the production dist/ bundle locally
 ```
 
 ## Provisional Decisions (Configurable Defaults)

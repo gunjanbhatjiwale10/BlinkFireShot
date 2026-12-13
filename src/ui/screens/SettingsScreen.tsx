@@ -9,15 +9,28 @@ interface SettingsScreenProps {
 const STORAGE_STATUS_LABELS: Record<AppStateSnapshot['saveStorageStatus'], string> = {
   'standalone-local': 'Local Browser Storage (Standalone)',
   'standalone-memory-only': 'Session Memory Only (Browser storage unavailable)',
-  'crazygames-confirmed': 'CrazyGames Data Module (Authoritative)',
-  'crazygames-migrated': 'CrazyGames Data Module (Migrated from Legacy Local Save)',
+  'crazygames-local-api-accepted':
+    'CrazyGames Data Module (Accepted by Local API; account sync handled asynchronously by CrazyGames)',
+  'crazygames-migrated-local-api':
+    'CrazyGames Data Module (Migrated from Legacy Local Save; accepted by Local API)',
+  'crazygames-corrupt-protected':
+    'CrazyGames Save Protected (Damaged platform record preserved untouched — session memory only)',
   'crazygames-error-memory-only': 'Session Memory Only (CrazyGames Data Module Error — Not Saved)',
+};
+
+const SYNC_STATUS_LABELS: Record<AppStateSnapshot['platformSyncStatus'], string> = {
+  'not-applicable': 'Standalone browser persistence',
+  'accepted-local-api': 'Saved to Data Module local API (cloud account sync status unknown client-side)',
+  'account-sync-verified': 'Synchronized to CrazyGames account',
+  'save-failed': 'Save operation failed',
+  'sync-status-unknown': 'Synchronization status unknown',
 };
 
 export function SettingsScreen({ state }: SettingsScreenProps) {
   const { settings } = state.save;
   const [confirmReset, setConfirmReset] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [isRecovering, setIsRecovering] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const handleConfirmReset = async () => {
@@ -31,13 +44,34 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
         ok: true,
         message:
           res.mode === 'crazygames'
-            ? 'All progress has been reset and confirmed in CrazyGames Data Module.'
+            ? 'All progress has been reset and accepted by the CrazyGames Data Module local API.'
             : 'All progress has been reset and saved to browser storage.',
       });
     } else {
       setResetFeedback({
         ok: false,
         message: res.warning ?? 'Progress reset could not be persisted.',
+      });
+    }
+  };
+
+  const handleCorruptRecovery = async (action: 'retry-read' | 'start-fresh') => {
+    setIsRecovering(true);
+    setResetFeedback(null);
+    const outcome = await gameStore.recoverCorruptPlatformSave(action);
+    setIsRecovering(false);
+    if (!outcome.corruptPlatformSaveDetected && outcome.platformApiAccepted) {
+      setResetFeedback({
+        ok: true,
+        message:
+          action === 'retry-read'
+            ? 'Platform save read succeeded and valid progress was restored.'
+            : 'Fresh validated save written to the CrazyGames Data Module local API.',
+      });
+    } else {
+      setResetFeedback({
+        ok: false,
+        message: outcome.warning ?? 'Corrupt save recovery could not be completed.',
       });
     }
   };
@@ -242,6 +276,10 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
             Storage mode: {STORAGE_STATUS_LABELS[state.saveStorageStatus]} · Environment:{' '}
             {state.sdkEnvironment}
           </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Sync status: {SYNC_STATUS_LABELS[state.platformSyncStatus]}
+            {state.platformSaveState ? ` · Record state: ${state.platformSaveState}` : ''}
+          </p>
           {state.saveWarning && (
             <p className="mt-2 text-xs text-amber-300">{state.saveWarning}</p>
           )}
@@ -253,6 +291,37 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
             >
               {resetFeedback.message}
             </p>
+          )}
+
+          {/* Explicit Corrupt Platform Save Recovery Panel (RC1 P0) */}
+          {state.corruptPlatformSaveDetected && (
+            <div className="mt-4 p-4 rounded-lg bg-amber-950/40 border border-amber-700/60 space-y-3">
+              <p className="text-xs font-semibold text-amber-200">
+                Damaged CrazyGames Save Record Preserved
+              </p>
+              <p className="text-xs text-amber-100/85 leading-relaxed">
+                Your existing CrazyGames save failed validation and was NOT overwritten. You can
+                retry reading it or explicitly start a fresh validated save.
+              </p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={isRecovering}
+                  onClick={() => void handleCorruptRecovery('retry-read')}
+                  className="px-3.5 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-md cursor-pointer"
+                >
+                  {isRecovering ? 'Checking...' : 'Retry Reading Save'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRecovering}
+                  onClick={() => void handleCorruptRecovery('start-fresh')}
+                  className="px-3.5 py-1.5 text-xs font-bold bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-md cursor-pointer"
+                >
+                  {isRecovering ? 'Recovering...' : 'Initialize Fresh Save'}
+                </button>
+              </div>
+            </div>
           )}
 
           <div className="mt-4">

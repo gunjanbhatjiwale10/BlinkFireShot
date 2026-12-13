@@ -14,9 +14,14 @@ import { getLevelDefinition } from '../data/levels';
 import type { MobileInputState } from '../game/BlinkFireShotScene';
 import {
   SaveManager,
+  type CorruptRecoveryAction,
   type PersistenceMode,
+  type PlatformSaveState,
+  type PlatformSyncStatus,
+  type SaveLoadOutcome,
   type SaveResetOutcome,
   type SaveStorageStatus,
+  type SaveWriteOutcome,
   type StorageLike,
 } from '../persistence/save-manager';
 import { createFreshSaveData } from '../persistence/save-schema';
@@ -37,6 +42,9 @@ export interface AppStateSnapshot {
   saveWarning: string | null;
   saveStorageStatus: SaveStorageStatus;
   persistenceMode: PersistenceMode;
+  platformSaveState: PlatformSaveState | null;
+  platformSyncStatus: PlatformSyncStatus;
+  corruptPlatformSaveDetected: boolean;
   sdkState: PlatformSdkState;
   sdkEnvironment: PlatformEnvironment;
   platformDeviceType: PlatformDeviceType;
@@ -51,6 +59,8 @@ export interface AppStateSnapshot {
 export interface GameStoreOptions {
   storage?: StorageLike | null;
   platform?: CrazyGamesAdapter;
+  /** Debounce delay for frequent settings updates (default 400ms; set 0 in tests if needed). */
+  settingsSaveDebounceMs?: number;
 }
 
 type Listener = () => void;
@@ -77,8 +87,11 @@ export class GameStore {
   private listeners = new Set<Listener>();
   private fxListener: ((fx: VisualEffectEvent) => void) | null = null;
   private snapshot: AppStateSnapshot;
-  private initialized = false;
+  private bootstrapPromise: Promise<void> | null = null;
   private saveSequence = 0;
+  private settingsSaveDebounceMs: number;
+  private pendingDebouncedSave: SaveDataV1 | null = null;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Guards against sending gameplayStop merely on passive focus/tab visibility loss */
   private suppressNextStopNotification = false;
 
@@ -87,6 +100,7 @@ export class GameStore {
     this.progression = new ProgressionManager();
     this.audio = new AudioManager();
     this.platform = options?.platform ?? new CrazyGamesAdapter();
+    this.settingsSaveDebounceMs = Math.max(0, options?.settingsSaveDebounceMs ?? 400);
 
     // Start with clean in-memory defaults until bootstrap() determines the authoritative persistence environment
     const initialSave = createFreshSaveData();
@@ -130,6 +144,9 @@ export class GameStore {
       saveWarning: null,
       saveStorageStatus: 'standalone-local',
       persistenceMode: 'standalone',
+      platformSaveState: null,
+      platformSyncStatus: 'not-applicable',
+      corruptPlatformSaveDetected: false,
       sdkState: this.platform.state,
       sdkEnvironment: this.platform.environment,
       platformDeviceType: this.platform.systemInfo.deviceType,
@@ -166,6 +183,9 @@ export class GameStore {
       platformMuteAudio: this.platform.platformMuteAudio,
       persistenceMode: this.saveManager.getPersistenceMode(),
       saveStorageStatus: this.saveManager.getStorageStatus(),
+      platformSaveState: this.saveManager.getPlatformSaveState(),
+      platformSyncStatus: this.saveManager.getSyncStatus(),
+      corruptPlatformSaveDetected: this.saveManager.isCorruptPlatformSaveProtected(),
       hud: this.engine.getHudSnapshot(),
     };
     for (const listener of this.listeners) {
@@ -183,10 +203,16 @@ export class GameStore {
     }
   }
 
-  public async bootstrap(): Promise<void> {
-    if (this.initialized) return;
-    this.initialized = true;
+  /** Idempotent startup bootstrap: concurrent or repeated calls return the same initialization promise. */
+  public bootstrap(): Promise<void> {
+    if (this.bootstrapPromise) {
+      return this.bootstrapPromise;
+    }
+    this.bootstrapPromise = this.performBootstrap();
+    return this.bootstrapPromise;
+  }
 
+  private async performBootstrap(): Promise<void> {
     this.snapshot = {
       ...this.snapshot,
       loadingProgress: 25,
@@ -241,74 +267,145 @@ export class GameStore {
 
     // 2. Initialize strictly separated authoritative persistence store
     const loadOutcome = await this.saveManager.initializePersistence(mode, this.platform);
-    this.audio.applySettings(loadOutcome.data.settings);
-    this.audio.setPlatformMute(this.platform.platformMuteAudio);
-    this.engine.weapons.setUnlockedWeapons(loadOutcome.data.unlockedWeapons);
-    this.engine.weapons.selectWeapon(loadOutcome.data.selectedWeapon);
+    this.applyLoadedSave(loadOutcome);
 
     // 3. Emit loadingStop ONLY after SDK init and authoritative save load complete
     this.platform.notifyLoadingStop();
 
     this.snapshot = {
       ...this.snapshot,
-      save: loadOutcome.data,
-      saveWarning: loadOutcome.warning ?? null,
-      saveStorageStatus: loadOutcome.storageStatus,
-      persistenceMode: loadOutcome.mode,
-      selectedLevelNumber: loadOutcome.data.modes[this.snapshot.selectedMode].highestUnlockedLevel,
       loadingProgress: 100,
       loadingLabel: 'Ready',
       screen: 'menu',
     };
     this.emitChange();
 
-    // Freeze simulation safely when tab becomes hidden (BFS-029).
+    // Freeze simulation safely when tab becomes hidden (BFS-029) and flush any pending debounced settings save.
     // Intentionally NO window.blur listener: never emit gameplayStop merely on focus loss.
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
     }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', this.handlePageHide);
+    }
+  }
+
+  private applyLoadedSave(loadOutcome: SaveLoadOutcome): void {
+    this.audio.applySettings(loadOutcome.data.settings);
+    this.audio.setPlatformMute(this.platform.platformMuteAudio);
+    this.engine.weapons.setUnlockedWeapons(loadOutcome.data.unlockedWeapons);
+    this.engine.weapons.selectWeapon(loadOutcome.data.selectedWeapon);
+    this.snapshot = {
+      ...this.snapshot,
+      save: loadOutcome.data,
+      saveWarning: loadOutcome.warning ?? null,
+      saveStorageStatus: loadOutcome.storageStatus,
+      persistenceMode: loadOutcome.mode,
+      platformSaveState: loadOutcome.platformSaveState,
+      platformSyncStatus: loadOutcome.syncStatus,
+      corruptPlatformSaveDetected: loadOutcome.corruptPlatformSaveDetected,
+      selectedLevelNumber: loadOutcome.data.modes[this.snapshot.selectedMode].highestUnlockedLevel,
+    };
   }
 
   public dispose(): void {
+    this.clearPendingDebounce();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this.handlePageHide);
     }
     this.platform.dispose();
     this.audio.dispose();
   }
 
   private handleVisibilityChange = (): void => {
-    if (document.hidden && this.engine.getState() === 'Playing') {
-      // Freeze local timers & simulation without emitting a spurious focus-loss gameplayStop
-      this.suppressNextStopNotification = true;
-      this.engine.pause();
-      this.emitChange();
+    if (document.hidden) {
+      void this.flushPendingSave();
+      if (this.engine.getState() === 'Playing') {
+        // Freeze local timers & simulation without emitting a spurious focus-loss gameplayStop
+        this.suppressNextStopNotification = true;
+        this.engine.pause();
+        this.emitChange();
+      }
     }
   };
 
+  private handlePageHide = (): void => {
+    void this.flushPendingSave();
+  };
+
+  private clearPendingDebounce(): void {
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+  }
+
   /**
    * Persist save strictly via the active authoritative persistence environment.
-   * - Standalone -> browser LocalStorage (primary + backup)
-   * - CrazyGames -> CrazyGames Data Module ONLY (no parallel LocalStorage write)
+   * - Critical checkpoints (level end, weapon select) flush immediately.
+   * - Frequent settings edits (slider drags) can debounce to avoid excessive Data Module writes.
    */
-  private persistSave(updatedSave: SaveDataV1): void {
-    const seq = ++this.saveSequence;
+  private persistSave(updatedSave: SaveDataV1, options?: { debounce?: boolean }): void {
     this.snapshot = {
       ...this.snapshot,
       save: updatedSave,
     };
     this.emitChange();
 
-    void this.saveManager.saveActive(updatedSave).then((res) => {
-      if (seq !== this.saveSequence) return;
+    if (options?.debounce && this.settingsSaveDebounceMs > 0) {
+      this.pendingDebouncedSave = updatedSave;
+      this.clearPendingDebounce();
+      this.debounceTimer = setTimeout(() => {
+        this.debounceTimer = null;
+        void this.flushPendingSave();
+      }, this.settingsSaveDebounceMs);
+      return;
+    }
+
+    // Immediate checkpoint write supersedes any queued debounced settings write
+    this.clearPendingDebounce();
+    this.pendingDebouncedSave = null;
+    void this.executeSaveWrite(updatedSave);
+  }
+
+  /** Flushes any pending debounced settings save immediately. */
+  public async flushPendingSave(): Promise<SaveWriteOutcome | null> {
+    this.clearPendingDebounce();
+    if (!this.pendingDebouncedSave) {
+      return null;
+    }
+    const payload = this.pendingDebouncedSave;
+    this.pendingDebouncedSave = null;
+    return this.executeSaveWrite(payload);
+  }
+
+  private async executeSaveWrite(updatedSave: SaveDataV1): Promise<SaveWriteOutcome> {
+    const seq = ++this.saveSequence;
+    const res = await this.saveManager.saveActive(updatedSave);
+    if (seq === this.saveSequence) {
       this.snapshot = {
         ...this.snapshot,
         saveWarning: res.warning ?? null,
         saveStorageStatus: res.storageStatus,
         persistenceMode: res.mode,
+        platformSyncStatus: res.syncStatus,
       };
       this.emitChange();
-    });
+    }
+    return res;
+  }
+
+  /** Explicit user recovery action for CORRUPT CrazyGames platform saves (RC1 P0). */
+  public async recoverCorruptPlatformSave(action: CorruptRecoveryAction): Promise<SaveLoadOutcome> {
+    this.clearPendingDebounce();
+    this.pendingDebouncedSave = null;
+    const outcome = await this.saveManager.recoverCorruptPlatformSave(action);
+    this.applyLoadedSave(outcome);
+    this.emitChange();
+    return outcome;
   }
 
   public navigate(screen: ScreenId): void {
@@ -409,7 +506,7 @@ export class GameStore {
       ...this.snapshot.save,
       selectedWeapon: weaponId,
     };
-    this.persistSave(updatedSave);
+    this.persistSave(updatedSave, { debounce: false });
     return true;
   }
 
@@ -435,7 +532,8 @@ export class GameStore {
       ...this.snapshot.save,
       settings: nextSettings,
     };
-    this.persistSave(updatedSave);
+    // Debounce frequent settings slider updates to avoid excessive Data Module writes
+    this.persistSave(updatedSave, { debounce: true });
   }
 
   /**
@@ -443,6 +541,8 @@ export class GameStore {
    * Persists the reset into the active authoritative store BEFORE reporting success.
    */
   public async resetProgress(): Promise<SaveResetOutcome> {
+    this.clearPendingDebounce();
+    this.pendingDebouncedSave = null;
     const seq = ++this.saveSequence;
     const outcome = await this.saveManager.resetActive();
 
@@ -465,6 +565,7 @@ export class GameStore {
         saveWarning: outcome.warning ?? null,
         saveStorageStatus: outcome.storageStatus,
         persistenceMode: outcome.mode,
+        platformSyncStatus: outcome.syncStatus,
       };
     } else {
       // CrazyGames reset write failed: report failure honestly without claiming progress was erased
@@ -473,6 +574,7 @@ export class GameStore {
         saveWarning: outcome.warning ?? 'Failed to reset CrazyGames save data.',
         saveStorageStatus: outcome.storageStatus,
         persistenceMode: outcome.mode,
+        platformSyncStatus: outcome.syncStatus,
       };
     }
     this.emitChange();
@@ -497,7 +599,8 @@ export class GameStore {
       ...this.snapshot,
       lastResult: enrichedResult,
     };
-    this.persistSave(updatedSave);
+    // Level completion/failure is a critical checkpoint -> flush immediately
+    this.persistSave(updatedSave, { debounce: false });
   }
 }
 

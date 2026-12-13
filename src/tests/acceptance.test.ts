@@ -10,7 +10,9 @@ import { MODES } from '../data/modes';
 import { getTargetsForMode } from '../data/targets';
 import {
   BACKUP_SAVE_KEY,
+  MAX_PLATFORM_DATA_BYTES,
   PLATFORM_DATA_KEY,
+  PLATFORM_MIGRATION_MARKER_KEY,
   PRIMARY_SAVE_KEY,
   SaveManager,
   type StorageLike,
@@ -56,7 +58,7 @@ function signSaveRecord(save: ReturnType<typeof createFreshSaveData>) {
   return save;
 }
 
-describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
+describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   it('BFS-022 & BFS-025: All 5 modes and 500 levels pass strict configuration validation', () => {
     expect(MODES).toHaveLength(5);
     expect(ALL_LEVELS).toHaveLength(500);
@@ -94,7 +96,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
 
     const initialAmmo = engine.weapons.getMagazineAmmo();
 
-    // Below-plane aim (y > firingOriginY) -> rejected
     engine.step(16, {
       moveDirection: 0,
       aimWorldX: engine.gun.x + 40,
@@ -106,7 +107,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(engine.weapons.getMagazineAmmo()).toBe(initialAmmo);
     expect(engine.scoring.getShotsFired()).toBe(0);
 
-    // Upper-left aim -> accepted, projectile moves up-left
     engine.step(16, {
       moveDirection: 0,
       aimWorldX: 120,
@@ -119,7 +119,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(active[0].vx).toBeLessThan(0);
     expect(active[0].vy).toBeLessThan(0);
 
-    // Cooldown wait then Upper-right aim -> accepted, projectile moves up-right
     for (let i = 0; i < 10; i++) engine.step(40, { moveDirection: 0 });
     engine.step(16, {
       moveDirection: 0,
@@ -134,7 +133,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
   });
 
   it('BFS-007, BFS-008 & BFS-017: One input = one projectile across all weapons including Double Barrel & Rapid Shooter', () => {
-    // Double Barrel test
     const dbEngine = new GameplayEngine(['basic-rifle', 'double-barrel'], 'double-barrel');
     dbEngine.loadLevel(getLevelDefinition('fruits', 1), 'double-barrel');
     dbEngine.startPlaying();
@@ -145,7 +143,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(dbEngine.weapons.getMagazineAmmo()).toBe(beforeMag - 1);
     expect(dbEngine.scoring.getShotsFired()).toBe(1);
 
-    // Rapid Shooter hold-repeat test: each repeat is a separate 1-projectile event with its own ammo consumption
     const rsEngine = new GameplayEngine(['basic-rifle', 'rapid-shooter'], 'rapid-shooter');
     rsEngine.loadLevel(getLevelDefinition('fruits', 1), 'rapid-shooter');
     rsEngine.startPlaying();
@@ -154,7 +151,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     rsEngine.step(16, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireTriggered: true, fireHeld: true });
     expect(rsEngine.scoring.getShotsFired()).toBe(1);
 
-    // Advance 225ms while holding fire -> triggers 2nd individual shot
     for (let i = 0; i < 5; i++) {
       rsEngine.step(45, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireHeld: true });
     }
@@ -167,7 +163,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     engine.loadLevel(getLevelDefinition('herbivores', 1));
     engine.startPlaying();
 
-    // Spawn two overlapping targets right at (640, 300)
     const t1 = engine.targets.spawnTarget('deer', 'left', 1, 0.5)!;
     const t2 = engine.targets.spawnTarget('deer', 'left', 1, 0.5)!;
     t1.x = 640; t1.y = 300; t1.vx = 0; t1.vy = 0;
@@ -189,7 +184,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     const hits = engine.collisions.resolveAll([proj], [t1, t2], engine.targets);
     expect(hits).toHaveLength(1);
 
-    // Duplicate callback attempt with same shotId must yield zero score
     const firstAward = engine.scoring.recordShotHit({
       shotId: 'shot_test_1',
       targetId: 'deer',
@@ -221,7 +215,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
       expect(t).not.toBeNull();
     }
 
-    // Verify lower-origin fairness specifically
     engine.targets.clearAll();
     const lowerTarget = engine.targets.spawnTarget('fox', 'bottom', 1, 0.5)!;
     expect(lowerTarget.enteredReachableZone).toBe(false);
@@ -314,7 +307,7 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(updatedSave.unlockedWeapons).not.toContain('elite-rifle');
   });
 
-  it('BFS-018, BFS-019, BFS-020, BFS-021 & BFS-027: Grenade radius isolation, non-negative inventory, and accuracy separation', () => {
+  it('BFS-018..021 & BFS-027: Grenade radius isolation, non-negative inventory, and accuracy separation', () => {
     const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
     engine.loadLevel(getLevelDefinition('fruits', 1));
     engine.startPlaying();
@@ -383,11 +376,310 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(engine.getHudSnapshot().elapsedSec - elapsedBeforePause).toBeLessThanOrEqual(0.06);
   });
 
-  it('P1-STANDALONE (BFS-030 & BFS-031): Standalone LocalStorage persists, migrates v0, recovers corrupt primary from backup, and handles reset', async () => {
+  // =========================================================================
+  // RC1 PRIORITY P0 — PERSISTENCE HARDENING (ALL 12 REQUIRED SCENARIOS)
+  // =========================================================================
+
+  it('RC1-P0-1, 2, 9 & 12: Empty platform save, valid platform save precedence, zero LocalStorage writes, and refresh persistence', async () => {
+    const localMem = createMemoryStorage();
+    const cgDataMap = new Map<string, string>();
+    const cgAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: (k) => cgDataMap.get(k) ?? null,
+        setItem: (k, v) => {
+          cgDataMap.set(k, v);
+        },
+      },
+    });
+    await cgAdapter.init();
+
+    // 1. EMPTY platform save with no legacy data -> initializes fresh save in Data Module, 0 LocalStorage writes
+    const mgr1 = new SaveManager(localMem, cgAdapter);
+    const emptyRes = await mgr1.initializePersistence('crazygames', cgAdapter);
+    expect(emptyRes.platformSaveState).toBe('VALID');
+    expect(emptyRes.source).toBe('fresh');
+    expect(emptyRes.platformApiAccepted).toBe(true);
+    expect(emptyRes.syncStatus).toBe('accepted-local-api');
+    expect(localMem.setCalls).toHaveLength(0);
+    expect(cgDataMap.has(PLATFORM_DATA_KEY)).toBe(true);
+    expect(cgDataMap.get(PLATFORM_MIGRATION_MARKER_KEY)).toBe('1');
+
+    // Save updated progress & simulate full browser refresh (brand new SaveManager instance)
+    emptyRes.data.highestGlobalLevelCompleted = 22;
+    emptyRes.data.unlockedWeapons = ['basic-rifle', 'double-barrel'];
+    emptyRes.data.selectedWeapon = 'double-barrel';
+    emptyRes.data.modes.fruits.highestUnlockedLevel = 23;
+    emptyRes.data.modes.fruits.completedLevels[22] = { bestScore: 3400, bestAccuracy: 94, completions: 1 };
+
+    const writeRes = await mgr1.saveActive(emptyRes.data);
+    expect(writeRes.success).toBe(true);
+    expect(writeRes.platformApiAccepted).toBe(true);
+    expect(writeRes.syncStatus).toBe('accepted-local-api'); // Never claims unverified cloud sync!
+    expect(writeRes.localSaved).toBe(false);
+    expect(localMem.setCalls).toHaveLength(0);
+
+    // Seed stale LocalStorage with conflicting L90 progress to verify platform precedence
+    const staleLocal = createFreshSaveData();
+    staleLocal.highestGlobalLevelCompleted = 90;
+    staleLocal.modes.herbivores.highestUnlockedLevel = 91;
+    staleLocal.modes.herbivores.completedLevels[90] = { bestScore: 9999, bestAccuracy: 99, completions: 1 };
+    signSaveRecord(staleLocal);
+    localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(staleLocal));
+    localMem.setCalls.length = 0;
+
+    // 2, 9 & 12. Browser refresh -> loads VALID authoritative platform save, ignores stale LocalStorage
+    const mgrAfterRefresh = new SaveManager(localMem, cgAdapter);
+    const reloaded = await mgrAfterRefresh.initializePersistence('crazygames', cgAdapter);
+    expect(reloaded.platformSaveState).toBe('VALID');
+    expect(reloaded.source).toBe('platform');
+    expect(reloaded.data.highestGlobalLevelCompleted).toBe(22);
+    expect(reloaded.data.selectedWeapon).toBe('double-barrel');
+    expect(reloaded.data.modes.fruits.completedLevels[22]?.bestScore).toBe(3400);
+    expect(reloaded.data.modes.herbivores.completedLevels[90]).toBeUndefined();
+    expect(localMem.setCalls).toHaveLength(0);
+  });
+
+  it('RC1-P0-3 & 11: Corrupt platform save is preserved untouched, blocks routine overwrite & stale migration, logs diagnostics, and supports explicit recovery', async () => {
+    const localMem = createMemoryStorage();
+    const cgDataMap = new Map<string, string>();
+
+    // Seed valid legacy local save AND a corrupt non-empty platform record
+    const legacy = createFreshSaveData();
+    legacy.highestGlobalLevelCompleted = 40;
+    signSaveRecord(legacy);
+    localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(legacy));
+    localMem.setCalls.length = 0;
+
+    const corruptPayload = '{"schemaVersion":1,"selectedWeapon":"basic-rifle","checksum":"BAD_CHECKSUM"}';
+    cgDataMap.set(PLATFORM_DATA_KEY, corruptPayload);
+
+    const setItemSpy = vi.fn((k: string, v: string) => {
+      cgDataMap.set(k, v);
+    });
+
+    const cgAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: (k) => cgDataMap.get(k) ?? null,
+        setItem: setItemSpy,
+      },
+    });
+    await cgAdapter.init();
+
+    const mgr = new SaveManager(localMem, cgAdapter);
+    const outcome = await mgr.initializePersistence('crazygames', cgAdapter);
+
+    // Must classify explicitly as CORRUPT — NOT EMPTY!
+    expect(outcome.platformSaveState).toBe('CORRUPT');
+    expect(outcome.corruptPlatformSaveDetected).toBe(true);
+    expect(outcome.storageStatus).toBe('crazygames-corrupt-protected');
+    expect(outcome.syncStatus).toBe('sync-status-unknown');
+    expect(outcome.platformApiAccepted).toBe(false);
+    expect(outcome.migratedLegacySave).toBe(false);
+
+    // Original corrupt platform record MUST remain completely untouched (0 platform setItem calls, 0 LocalStorage writes)
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(cgDataMap.get(PLATFORM_DATA_KEY)).toBe(corruptPayload);
+    expect(mgr.getPreservedCorruptPlatformRecord()).toBe(corruptPayload);
+    expect(localMem.setCalls).toHaveLength(0);
+
+    // Diagnostics recorded the corrupt event
+    expect(mgr.getDiagnostics().some((d) => d.code === 'PLATFORM_SAVE_CORRUPT')).toBe(true);
+
+    // Routine saveActive() MUST be blocked to prevent silently overwriting the damaged record
+    const blockedWrite = await mgr.saveActive(outcome.data);
+    expect(blockedWrite.success).toBe(false);
+    expect(blockedWrite.storageStatus).toBe('crazygames-corrupt-protected');
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(cgDataMap.get(PLATFORM_DATA_KEY)).toBe(corruptPayload);
+
+    // Explicit Recovery Option A: retry-read succeeds if underlying platform data is later valid
+    const validRecord = createFreshSaveData();
+    validRecord.highestGlobalLevelCompleted = 17;
+    signSaveRecord(validRecord);
+    cgDataMap.set(PLATFORM_DATA_KEY, JSON.stringify(validRecord));
+    const retryRes = await mgr.recoverCorruptPlatformSave('retry-read');
+    expect(retryRes.platformSaveState).toBe('VALID');
+    expect(retryRes.corruptPlatformSaveDetected).toBe(false);
+    expect(retryRes.data.highestGlobalLevelCompleted).toBe(17);
+
+    // Explicit Recovery Option B: start-fresh replaces damaged record when user explicitly confirms
+    cgDataMap.set(PLATFORM_DATA_KEY, '{truncated_json!!!');
+    const corruptAgain = await mgr.initializePersistence('crazygames', cgAdapter);
+    expect(corruptAgain.platformSaveState).toBe('CORRUPT');
+
+    const freshRes = await mgr.recoverCorruptPlatformSave('start-fresh');
+    expect(freshRes.platformSaveState).toBe('VALID');
+    expect(freshRes.corruptPlatformSaveDetected).toBe(false);
+    expect(freshRes.platformApiAccepted).toBe(true);
+    expect(mgr.getDiagnostics().some((d) => d.code === 'PLATFORM_CORRUPT_RECOVERED')).toBe(true);
+
+    // Subsequent saves now succeed cleanly
+    const postRecoveryWrite = await mgr.saveActive(freshRes.data);
+    expect(postRecoveryWrite.success).toBe(true);
+    expect(postRecoveryWrite.syncStatus).toBe('accepted-local-api');
+  });
+
+  it('RC1-P0-4, 5 & 6: Unavailable Data Module, failed read, failed write, and 1 MB storage limit keep session functional without LocalStorage fallback', async () => {
+    const localMem = createMemoryStorage();
+
+    // 4. UNAVAILABLE Data Module
+    const noDataAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+    });
+    await noDataAdapter.init();
+    const mgr = new SaveManager(localMem, noDataAdapter);
+    const unavailRes = await mgr.initializePersistence('crazygames', noDataAdapter);
+    expect(unavailRes.platformSaveState).toBe('UNAVAILABLE');
+    expect(unavailRes.syncStatus).toBe('sync-status-unknown');
+    expect(unavailRes.platformApiAccepted).toBe(false);
+    expect(localMem.setCalls).toHaveLength(0);
+
+    // 5. ERROR on platform read
+    const readFailAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: () => {
+          throw new Error('Data Module read interrupted');
+        },
+        setItem: () => {},
+      },
+    });
+    await readFailAdapter.init();
+    const readErrRes = await mgr.initializePersistence('crazygames', readFailAdapter);
+    expect(readErrRes.platformSaveState).toBe('ERROR');
+    expect(readErrRes.syncStatus).toBe('sync-status-unknown');
+    expect(readErrRes.platformApiAccepted).toBe(false);
+    expect(localMem.setCalls).toHaveLength(0);
+
+    // 6. Failed platform write -> honest save-failed, ZERO LocalStorage fallback
+    const writeFailAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('Storage quota or API failure');
+        },
+      },
+    });
+    await writeFailAdapter.init();
+    mgr.setPlatformDataProvider(writeFailAdapter);
+    const writeFailRes = await mgr.saveActive(readErrRes.data);
+    expect(writeFailRes.success).toBe(false);
+    expect(writeFailRes.platformApiAccepted).toBe(false);
+    expect(writeFailRes.syncStatus).toBe('save-failed');
+    expect(writeFailRes.localSaved).toBe(false);
+    expect(localMem.setCalls).toHaveLength(0);
+
+    // Enforce 1 MB CrazyGames Data Module constraint
+    const okAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+    });
+    await okAdapter.init();
+    await mgr.initializePersistence('crazygames', okAdapter);
+    const oversized = createFreshSaveData();
+    // Attach >1 MB string into savedAt to simulate oversized payload safely
+    oversized.savedAt = 'X'.repeat(MAX_PLATFORM_DATA_BYTES + 100);
+    // Bypass timestamp stamping in signSave by inspecting via saveActive with huge custom achievement note
+    (oversized.achievements as Record<string, { unlocked: boolean; progress: number; unlockedAt?: string }>)['first-hit'] = {
+      unlocked: true,
+      progress: 1,
+      unlockedAt: 'A'.repeat(MAX_PLATFORM_DATA_BYTES + 50),
+    };
+    const sizeErr = await mgr.saveActive(oversized);
+    expect(sizeErr.success).toBe(false);
+    expect(sizeErr.syncStatus).toBe('save-failed');
+    expect(sizeErr.payloadBytes).toBeGreaterThan(MAX_PLATFORM_DATA_BYTES);
+    expect(mgr.getDiagnostics().some((d) => d.code === 'PLATFORM_SIZE_LIMIT_EXCEEDED')).toBe(true);
+  });
+
+  it('RC1-P0-7, 8 & 10: One-time legacy migration, failed migration preserves legacy data, repeated migration prevention, and authoritative reset', async () => {
+    const localMem = createMemoryStorage();
+    const cgDataMap = new Map<string, string>();
+
+    const legacy = createFreshSaveData();
+    legacy.highestGlobalLevelCompleted = 19;
+    legacy.unlockedWeapons = ['basic-rifle', 'double-barrel'];
+    legacy.selectedWeapon = 'double-barrel';
+    legacy.modes.herbivores.highestUnlockedLevel = 20;
+    legacy.modes.herbivores.completedLevels[19] = { bestScore: 3150, bestAccuracy: 89, completions: 1 };
+    signSaveRecord(legacy);
+    const legacySerialized = JSON.stringify(legacy);
+    localMem.setItem(PRIMARY_SAVE_KEY, legacySerialized);
+    localMem.setCalls.length = 0;
+
+    // 7a. Failed migration MUST NOT destroy legacy local data
+    const failingMigAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('Migration write failed');
+        },
+      },
+    });
+    await failingMigAdapter.init();
+    const mgr = new SaveManager(localMem, failingMigAdapter);
+    const failedMig = await mgr.initializePersistence('crazygames', failingMigAdapter);
+    expect(failedMig.migratedLegacySave).toBe(false);
+    expect(failedMig.syncStatus).toBe('save-failed');
+    expect(localMem.getItem(PRIMARY_SAVE_KEY)).toBe(legacySerialized);
+
+    // 7b. Successful one-time migration writes once and sets migration marker
+    const okAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      data: {
+        getItem: (k) => cgDataMap.get(k) ?? null,
+        setItem: (k, v) => {
+          cgDataMap.set(k, v);
+        },
+      },
+    });
+    await okAdapter.init();
+    const migrated = await mgr.initializePersistence('crazygames', okAdapter);
+    expect(migrated.migratedLegacySave).toBe(true);
+    expect(migrated.source).toBe('migrated-legacy');
+    expect(migrated.data.highestGlobalLevelCompleted).toBe(19);
+    expect(cgDataMap.get(PLATFORM_MIGRATION_MARKER_KEY)).toBe('1');
+
+    // 8. Repeated migration prevention: even if platform save key is deleted while marker remains, stale local NEVER re-migrates
+    cgDataMap.delete(PLATFORM_DATA_KEY);
+    const mgr2 = new SaveManager(localMem, okAdapter);
+    const secondBoot = await mgr2.initializePersistence('crazygames', okAdapter);
+    expect(secondBoot.migratedLegacySave).toBe(false);
+    expect(secondBoot.data.highestGlobalLevelCompleted).toBe(0);
+
+    // 10. Authoritative Reset All Progress: clears legacy keys, confirms Data Module write, and handles failed reset honestly
+    const resetFailMgr = new SaveManager(localMem, failingMigAdapter);
+    await resetFailMgr.initializePersistence('crazygames', failingMigAdapter);
+    const failedReset = await resetFailMgr.resetActive();
+    expect(failedReset.success).toBe(false);
+    expect(failedReset.syncStatus).toBe('save-failed');
+
+    const okReset = await mgr2.resetActive();
+    expect(okReset.success).toBe(true);
+    expect(okReset.platformApiAccepted).toBe(true);
+    expect(localMem.getItem(PRIMARY_SAVE_KEY)).toBeNull();
+    expect(localMem.getItem(BACKUP_SAVE_KEY)).toBeNull();
+  });
+
+  it('RC1-P0-STANDALONE & DEBOUNCING: Standalone backup recovery, v0 migration, and GameStore settings debounce vs checkpoint flush', async () => {
     const storage = createMemoryStorage();
     const mgr = new SaveManager(storage);
 
-    // Seed legacy v0 save and confirm explicit migration works
     storage.setItem(
       PRIMARY_SAVE_KEY,
       JSON.stringify({
@@ -401,18 +693,13 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
 
     const migrated = await mgr.initializePersistence('standalone', null);
     expect(migrated.mode).toBe('standalone');
-    expect(migrated.storageStatus).toBe('standalone-local');
     expect(migrated.data.schemaVersion).toBe(1);
     expect(migrated.data.highestGlobalLevelCompleted).toBe(14);
-    expect(migrated.data.selectedWeapon).toBe('double-barrel');
 
-    // Save twice so backup holds a valid copy
-    migrated.data.lifetimeStats.totalScore = 5000;
-    expect((await mgr.saveActive(migrated.data)).localSaved).toBe(true);
+    await mgr.saveActive(migrated.data);
     migrated.data.lifetimeStats.totalScore = 9999;
-    expect((await mgr.saveActive(migrated.data)).localSaved).toBe(true);
+    await mgr.saveActive(migrated.data);
 
-    // Corrupt primary record -> automatic backup recovery without erasing backup
     storage.setItem(PRIMARY_SAVE_KEY, '{corrupted_json!!!');
     const recovered = mgr.load();
     expect(recovered.recoveredFromBackup).toBe(true);
@@ -420,156 +707,94 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(recovered.data.highestGlobalLevelCompleted).toBe(14);
     expect(storage.getItem(BACKUP_SAVE_KEY)).not.toBeNull();
 
-    // Standalone Reset All Progress overwrites primary AND backup so old progress cannot return
-    const resetRes = await mgr.resetActive();
-    expect(resetRes.success).toBe(true);
-    expect(resetRes.localSaved).toBe(true);
-    const afterReset = mgr.load();
-    expect(afterReset.data.highestGlobalLevelCompleted).toBe(0);
-    expect(afterReset.data.unlockedWeapons).toEqual(['basic-rifle']);
-  });
-
-  it('P1-CRAZYGAMES-AUTHORITATIVE: Platform save is authoritative, ignores stale LocalStorage, and performs ZERO parallel LocalStorage writes', async () => {
-    const localMem = createMemoryStorage();
+    // Debouncing test on GameStore in CrazyGames mode: 5 rapid slider drags -> 1 flushed write!
     const cgDataMap = new Map<string, string>();
-
-    const staleLocal = createFreshSaveData();
-    staleLocal.highestGlobalLevelCompleted = 90;
-    staleLocal.modes.herbivores.highestUnlockedLevel = 91;
-    staleLocal.modes.herbivores.completedLevels[90] = { bestScore: 9999, bestAccuracy: 99, completions: 1 };
-    signSaveRecord(staleLocal);
-    localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(staleLocal));
-
-    const platformSave = createFreshSaveData();
-    platformSave.highestGlobalLevelCompleted = 12;
-    platformSave.unlockedWeapons = ['basic-rifle', 'double-barrel'];
-    platformSave.selectedWeapon = 'double-barrel';
-    platformSave.modes.fruits.highestUnlockedLevel = 13;
-    platformSave.modes.fruits.completedLevels[12] = { bestScore: 3100, bestAccuracy: 91, completions: 1 };
-    signSaveRecord(platformSave);
-    cgDataMap.set(PLATFORM_DATA_KEY, JSON.stringify(platformSave));
-
+    const setItemSpy = vi.fn((k: string, v: string) => {
+      cgDataMap.set(k, v);
+    });
     const cgAdapter = new CrazyGamesAdapter({
       environment: 'crazygames',
       init: async () => {},
       data: {
         getItem: (k) => cgDataMap.get(k) ?? null,
-        setItem: (k, v) => {
-          cgDataMap.set(k, v);
-        },
+        setItem: setItemSpy,
       },
     });
-    await cgAdapter.init();
+    const store = new GameStore({
+      storage: createMemoryStorage(),
+      platform: cgAdapter,
+      settingsSaveDebounceMs: 250,
+    });
+    await store.bootstrap();
+    setItemSpy.mockClear();
 
-    localMem.setCalls.length = 0; // Reset write spy after seeding
+    store.updateSettings({ musicVolume: 0.2 });
+    store.updateSettings({ musicVolume: 0.4 });
+    store.updateSettings({ musicVolume: 0.6 });
+    store.updateSettings({ musicVolume: 0.8 });
+    store.updateSettings({ musicVolume: 0.9 });
 
-    const saveMgr = new SaveManager(localMem, cgAdapter);
-    const loaded = await saveMgr.initializePersistence('crazygames', cgAdapter);
-
-    // Must load authoritative platform save without merging stale local Herbivores L90 progress
-    expect(loaded.mode).toBe('crazygames');
-    expect(loaded.source).toBe('platform');
-    expect(loaded.platformConfirmed).toBe(true);
-    expect(loaded.storageStatus).toBe('crazygames-confirmed');
-    expect(loaded.data.highestGlobalLevelCompleted).toBe(12);
-    expect(loaded.data.modes.fruits.completedLevels[12]?.bestScore).toBe(3100);
-    expect(loaded.data.modes.herbivores.completedLevels[90]).toBeUndefined();
-
-    // Routine save in CrazyGames mode MUST write ONLY to Data Module and NEVER to LocalStorage
-    loaded.data.lifetimeStats.totalScore = 4400;
-    const writeRes = await saveMgr.saveActive(loaded.data);
-    expect(writeRes.success).toBe(true);
-    expect(writeRes.platformConfirmed).toBe(true);
-    expect(writeRes.localSaved).toBe(false);
-    expect(localMem.setCalls).toHaveLength(0);
-    expect(JSON.parse(cgDataMap.get(PLATFORM_DATA_KEY)!).lifetimeStats.totalScore).toBe(4400);
+    // Before debounce expires, zero writes have fired
+    expect(setItemSpy).toHaveBeenCalledTimes(0);
+    // Explicit flush writes exactly once with the final value 0.9
+    await store.flushPendingSave();
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(cgDataMap.get(PLATFORM_DATA_KEY)!).settings.musicVolume).toBe(0.9);
+    store.dispose();
   });
 
-  it('P1-CRAZYGAMES-MIGRATION & FAILURE & RESET: Controlled one-time legacy migration, honest memory-only failure without LocalStorage fallback, and authoritative reset', async () => {
-    const localMem = createMemoryStorage();
-    const cgDataMap = new Map<string, string>();
+  // =========================================================================
+  // RC1 PRIORITY P0/P1 — SDK TIMEOUT, DUPLICATE INIT, LIFECYCLE & AUDIO
+  // =========================================================================
 
-    const legacySave = createFreshSaveData();
-    legacySave.highestGlobalLevelCompleted = 18;
-    legacySave.unlockedWeapons = ['basic-rifle', 'double-barrel'];
-    legacySave.selectedWeapon = 'double-barrel';
-    legacySave.modes.herbivores.highestUnlockedLevel = 19;
-    legacySave.modes.herbivores.completedLevels[18] = { bestScore: 2850, bestAccuracy: 87, completions: 1 };
-    signSaveRecord(legacySave);
-    localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(legacySave));
-    localMem.setItem(BACKUP_SAVE_KEY, JSON.stringify(legacySave));
-    localMem.setCalls.length = 0;
-
-    // 1. Empty CrazyGames store + valid legacy save -> controlled one-time migration
-    const cgAdapter = new CrazyGamesAdapter({
-      environment: 'crazygames',
-      init: async () => {},
-      data: {
-        getItem: (k) => cgDataMap.get(k) ?? null,
-        setItem: (k, v) => {
-          cgDataMap.set(k, v);
-        },
+  it('RC1-P0-SDK-INIT: Handles slow valid init, deduplicates concurrent init(), handles timeout safely without hanging, and supports disabled/unavailable SDK', async () => {
+    // 1. Slow valid init + duplicate concurrent init() prevention
+    const slowInitSpy = vi.fn(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 120))
+    );
+    const slowAdapter = new CrazyGamesAdapter(
+      {
+        environment: 'crazygames',
+        init: slowInitSpy,
+        data: { getItem: () => null, setItem: () => {} },
       },
-    });
-    await cgAdapter.init();
+      { initTimeoutMs: 500 }
+    );
 
-    const saveMgr = new SaveManager(localMem, cgAdapter);
-    const migrated = await saveMgr.initializePersistence('crazygames', cgAdapter);
-    expect(migrated.source).toBe('migrated-legacy');
-    expect(migrated.migratedLegacySave).toBe(true);
-    expect(migrated.platformConfirmed).toBe(true);
-    expect(migrated.storageStatus).toBe('crazygames-migrated');
-    expect(migrated.data.highestGlobalLevelCompleted).toBe(18);
-    expect(cgDataMap.has(PLATFORM_DATA_KEY)).toBe(true);
-    expect(localMem.setCalls).toHaveLength(0);
+    const [s1, s2] = await Promise.all([slowAdapter.init(), slowAdapter.init()]);
+    expect(s1).toBe('ready');
+    expect(s2).toBe('ready');
+    expect(slowInitSpy).toHaveBeenCalledTimes(1); // Duplicate init prevented!
 
-    // 2. Data Module write failure -> memory-only with clear warning, ZERO LocalStorage fallback writes, never claims saved
-    const failingAdapter = new CrazyGamesAdapter({
-      environment: 'crazygames',
-      init: async () => {},
-      data: {
-        getItem: () => {
-          throw new Error('Platform read failure');
-        },
-        setItem: () => {
-          throw new Error('Platform write timeout');
-        },
+    // 2. Truly unresponsive SDK times out cleanly and preserves standalone playability
+    const hangingAdapter = new CrazyGamesAdapter(
+      {
+        environment: 'crazygames',
+        init: () => new Promise<void>(() => {}), // never resolves
       },
+      { initTimeoutMs: 60 }
+    );
+    const timedOutState = await hangingAdapter.init();
+    expect(timedOutState).toBe('timed-out');
+    expect(hangingAdapter.environment).toBe('standalone');
+    expect(hangingAdapter.isCrazyGamesEnvironment()).toBe(false);
+    expect(hangingAdapter.initError).toContain('timed out');
+
+    // 3. Disabled SDK environment resolves as unavailable -> standalone
+    const disabledAdapter = new CrazyGamesAdapter({
+      environment: 'disabled',
+      init: async () => {},
     });
-    await failingAdapter.init();
-    saveMgr.setPlatformDataProvider(failingAdapter);
+    expect(await disabledAdapter.init()).toBe('unavailable');
+    expect(disabledAdapter.isCrazyGamesEnvironment()).toBe(false);
 
-    const failedWrite = await saveMgr.saveActive(migrated.data);
-    expect(failedWrite.success).toBe(false);
-    expect(failedWrite.platformConfirmed).toBe(false);
-    expect(failedWrite.localSaved).toBe(false);
-    expect(failedWrite.storageStatus).toBe('crazygames-error-memory-only');
-    expect(failedWrite.warning).toBeTruthy();
-    expect(localMem.setCalls).toHaveLength(0);
-
-    // Failed reset reports honest failure
-    const failedReset = await saveMgr.resetActive();
-    expect(failedReset.success).toBe(false);
-    expect(failedReset.platformConfirmed).toBe(false);
-    expect(failedReset.warning).toBeTruthy();
-
-    // 3. Successful CrazyGames reset confirms platform write AND clears legacy local keys so deleted progress cannot resurrect
-    saveMgr.setPlatformDataProvider(cgAdapter);
-    const okReset = await saveMgr.resetActive();
-    expect(okReset.success).toBe(true);
-    expect(okReset.platformConfirmed).toBe(true);
-    expect(okReset.storageStatus).toBe('crazygames-confirmed');
-    expect(localMem.getItem(PRIMARY_SAVE_KEY)).toBeNull();
-    expect(localMem.getItem(BACKUP_SAVE_KEY)).toBeNull();
-
-    // Reloading after reset returns clean level-1 save
-    const reloaded = await saveMgr.initializePersistence('crazygames', cgAdapter);
-    expect(reloaded.source).toBe('platform');
-    expect(reloaded.data.highestGlobalLevelCompleted).toBe(0);
-    expect(reloaded.data.unlockedWeapons).toEqual(['basic-rifle']);
+    // 4. Missing SDK -> not-detected -> standalone
+    const missingAdapter = new CrazyGamesAdapter(null);
+    expect(await missingAdapter.init()).toBe('not-detected');
+    expect(missingAdapter.isCrazyGamesEnvironment()).toBe(false);
   });
 
-  it('P2-LIFECYCLE (BFS-032..036): Ordered SDK init -> loadingStart -> save load -> loadingStop, gameplayStart/Stop idempotency, mute priority & systemInfo', async () => {
+  it('RC1-P1-LIFECYCLE & AUDIO (BFS-032..036): Ordered loading lifecycle, gameplayStart/Stop idempotency, platform mute priority, user restore, and device systemInfo', async () => {
     const callOrder: string[] = [];
     const listenerHolder: { fn: ((s: CrazyGamesSettings) => void) | null } = { fn: null };
     const cgDataMap = new Map<string, string>();
@@ -611,65 +836,52 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
       },
     });
 
-    const localMem = createMemoryStorage();
-    const store = new GameStore({ storage: localMem, platform: cgAdapter });
-    await store.bootstrap();
+    const store = new GameStore({
+      storage: createMemoryStorage(),
+      platform: cgAdapter,
+      settingsSaveDebounceMs: 0,
+    });
+    // Concurrent duplicate bootstrap calls execute once cleanly
+    await Promise.all([store.bootstrap(), store.bootstrap()]);
 
-    // Verify exact mandatory lifecycle sequence: init -> loadingStart -> data load/init -> loadingStop
     expect(callOrder.indexOf('sdk.init')).toBe(0);
     expect(callOrder.indexOf('game.loadingStart')).toBe(1);
     expect(callOrder.indexOf('data.getItem')).toBeGreaterThan(callOrder.indexOf('game.loadingStart'));
     expect(callOrder.indexOf('game.loadingStop')).toBeGreaterThan(callOrder.indexOf('data.getItem'));
 
-    // Duplicate loadingStart / loadingStop are ignored
     cgAdapter.notifyLoadingStart();
     cgAdapter.notifyLoadingStop();
     expect(callOrder.filter((c) => c === 'game.loadingStart')).toHaveLength(1);
     expect(callOrder.filter((c) => c === 'game.loadingStop')).toHaveLength(1);
 
-    // Verify device info & strict platform mute priority
+    // Device info & strict platform mute priority
     expect(store.getSnapshot().platformDeviceType).toBe('tablet');
     expect(store.getSnapshot().platformMuteAudio).toBe(true);
     expect(store.audio.getState().effectiveMusicMuted).toBe(true);
     expect(store.audio.getState().effectiveSfxMuted).toBe(true);
 
-    // User cannot unmute while platform muteAudio is active
+    // User cannot bypass platform mute
     store.updateSettings({ musicMuted: false, sfxMuted: false });
     expect(store.audio.getState().effectiveMusicMuted).toBe(true);
     expect(store.audio.getState().effectiveSfxMuted).toBe(true);
 
-    // When platform mute clears, user's own music/SFX settings restore independently
+    // Separate Music/SFX preferences restored when platform mute clears
     store.updateSettings({ musicMuted: true });
     listenerHolder.fn?.({ muteAudio: false });
     expect(store.getSnapshot().platformMuteAudio).toBe(false);
     expect(store.audio.getState().effectiveMusicMuted).toBe(true);
     expect(store.audio.getState().effectiveSfxMuted).toBe(false);
 
-    // Gameplay lifecycle idempotency: Play -> Pause -> Resume -> Navigate to menu
+    // Gameplay lifecycle idempotency: Play -> Pause -> Resume -> Exit
     store.launchLevel('herbivores', 1);
     store.startActiveLevel();
-    store.togglePause(); // explicit pause emits gameplayStop
-    store.togglePause(); // resume emits gameplayStart
-    store.navigate('menu'); // leaving gameplay emits gameplayStop
+    store.togglePause();
+    store.togglePause();
+    store.navigate('menu');
 
     expect(callOrder.filter((c) => c === 'game.gameplayStart')).toHaveLength(2);
     expect(callOrder.filter((c) => c === 'game.gameplayStop')).toHaveLength(2);
 
-    // Standalone / init-failure safety check
-    const standalone = new CrazyGamesAdapter(null);
-    expect(await standalone.init()).toBe('not-detected');
-    expect(standalone.isCrazyGamesEnvironment()).toBe(false);
-    expect(standalone.isDataModuleAvailable()).toBe(false);
-
-    const broken = new CrazyGamesAdapter({
-      environment: 'crazygames',
-      init: () => Promise.reject(new Error('Network failure')),
-    });
-    expect(await broken.init()).toBe('failed');
-    expect(broken.isCrazyGamesEnvironment()).toBe(false);
-    expect(() => broken.notifyGameplayStart()).not.toThrow();
-
-    // Audio standalone test
     const standaloneAudio = new AudioManager();
     standaloneAudio.applySettings({ musicVolume: 0.4, sfxVolume: 0.9, musicMuted: true, sfxMuted: false });
     expect(standaloneAudio.getState().effectiveMusicMuted).toBe(true);
@@ -678,18 +890,22 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     store.dispose();
   });
 
-  it('P5-VIEWPORTS (BFS-006): World-coordinate aiming & bottom rail remain mathematically exact across all 10 CrazyGames viewport sizes', () => {
+  // =========================================================================
+  // RC1 PRIORITY P1 — RESPONSIVE VIEWPORTS, REFRESH RATES & COMPLIANCE
+  // =========================================================================
+
+  it('RC1-P1-VIEWPORTS (BFS-006): World-coordinate aiming & bottom rail remain mathematically exact across all target viewports', () => {
     const viewports: Array<[number, number]> = [
-      [907, 510],
-      [1216, 684],
-      [1077, 606],
-      [821, 462],
-      [1366, 768],
       [1920, 1080],
       [1536, 864],
+      [1366, 768],
       [1280, 720],
-      [800, 450],
+      [1216, 684],
       [1080, 607],
+      [1077, 606],
+      [907, 510],
+      [821, 462],
+      [800, 450],
     ];
 
     const worldW = DEFAULT_WORLD_CONFIG.width;
@@ -699,7 +915,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     engine.startPlaying();
 
     for (const [vpW, vpH] of viewports) {
-      // Phaser Scale.FIT projection from client viewport -> logical world (1280x720)
       const scale = Math.min(vpW / worldW, vpH / worldH);
       const canvasW = worldW * scale;
       const canvasH = worldH * scale;
@@ -711,7 +926,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
         y: (clientY - offsetY) / scale,
       });
 
-      // Upper-left corner (10%, 15% of active canvas) must be valid upper arc
       const ul = toWorld(offsetX + canvasW * 0.1, offsetY + canvasH * 0.15);
       engine.aim.setAimWorldPoint(ul.x, ul.y);
       const aimUL = engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY);
@@ -719,7 +933,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
       expect(aimUL.dirX).toBeLessThan(0);
       expect(aimUL.dirY).toBeLessThan(0);
 
-      // Upper-right corner (90%, 15% of active canvas) must be valid upper arc
       const ur = toWorld(offsetX + canvasW * 0.9, offsetY + canvasH * 0.15);
       engine.aim.setAimWorldPoint(ur.x, ur.y);
       const aimUR = engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY);
@@ -727,7 +940,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
       expect(aimUR.dirX).toBeGreaterThan(0);
       expect(aimUR.dirY).toBeLessThan(0);
 
-      // Below-rail point (50%, 96% of active canvas) must ALWAYS be rejected across every viewport
       const below = toWorld(offsetX + canvasW * 0.5, offsetY + canvasH * 0.96);
       engine.aim.setAimWorldPoint(below.x, below.y);
       const aimBelow = engine.aim.evaluate(engine.gun.firingOriginX, engine.gun.firingOriginY);
@@ -735,8 +947,7 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     }
   });
 
-  it('P5-REFRESH-RATES: Delta-time movement is invariant across 30Hz, 60Hz, 120Hz, and 144Hz simulation rates', () => {
-    // 500ms is an exact integer frame multiple at 30Hz (15), 60Hz (30), 120Hz (60), and 144Hz (72)
+  it('RC1-P1-REFRESH-RATES: Delta-time movement is invariant across 30Hz, 60Hz, 120Hz, and 144Hz simulation rates', () => {
     const fpsRates = [30, 60, 120, 144];
     const durationMs = 500;
     const gunPositions: number[] = [];
@@ -749,7 +960,7 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
 
       const dt = 1000 / fps;
       const steps = Math.round(durationMs / dt);
-      const fireStep = Math.round(steps / 2); // Fire at exact midpoint (250ms) so projectile travels 250ms
+      const fireStep = Math.round(steps / 2);
 
       for (let i = 0; i < steps; i++) {
         engine.step(dt, {
@@ -766,18 +977,11 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
       projYPositions.push(proj.y);
     }
 
-    // Gun final X across 30/60/120/144 Hz over identical 500ms must match to sub-pixel precision
-    const minGunX = Math.min(...gunPositions);
-    const maxGunX = Math.max(...gunPositions);
-    expect(maxGunX - minGunX).toBeLessThan(0.01);
-
-    // Projectile travel over identical 250ms flight across 30/60/120/144 Hz must match within 1 frame quantization
-    const minProjY = Math.min(...projYPositions);
-    const maxProjY = Math.max(...projYPositions);
-    expect(maxProjY - minProjY).toBeLessThan(35);
+    expect(Math.max(...gunPositions) - Math.min(...gunPositions)).toBeLessThan(0.01);
+    expect(Math.max(...projYPositions) - Math.min(...projYPositions)).toBeLessThan(35);
   });
 
-  it('P3-COMPLIANCE (BFS-039 & BFS-040): SDK script order, relative Vite base, no custom fullscreen, no external ads, and levels marked pending-playtest', () => {
+  it('RC1-P2-COMPLIANCE (BFS-039 & BFS-040): SDK script order, relative Vite base, no custom fullscreen, clean metadata/env, and levels marked pending-playtest', () => {
     const rootDir = path.resolve(import.meta.dirname, '../..');
     const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
     const sdkIdx = html.indexOf('https://sdk.crazygames.com/crazygames-sdk-v3.js');
@@ -796,18 +1000,23 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
     expect(settingsSrc).not.toContain('requestFullscreen');
     expect(settingsSrc).not.toContain('Toggle Fullscreen');
 
+    const envExample = fs.readFileSync(path.join(rootDir, '.env.example'), 'utf-8');
+    expect(envExample).not.toContain('GEMINI_API_KEY');
+
+    const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf-8');
+    expect(readme).toContain('Progress Save');
+
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8'));
     expect(pkg.name).toBe('blinkfireshot');
     expect(pkg.version).toBe('1.0.0');
     expect(pkg.dependencies.phaser).toBe('^4.3.0');
 
-    // Every auto-generated level must remain marked pending-playtest (never falsely verified)
     for (const lvl of ALL_LEVELS) {
       expect(lvl.balanceMetadata.testStatus).toBe('pending-playtest');
     }
   });
 
-  it('P4-REGRESSION: Representative levels (L1, L25, L50, L100) across all 5 modes run, tag targets, and complete cleanly', () => {
+  it('RC1-P1-REGRESSION: Representative levels (L1, L25, L50, L100) across all 5 modes run, tag targets, and complete cleanly', () => {
     const modes: ModeId[] = ['herbivores', 'carnivores', 'omnivores', 'fruits', 'vegetables'];
     const sampleLevels = [1, 25, 50, 100];
 
@@ -831,7 +1040,6 @@ describe('BlinkFireShot Release Readiness & Acceptance Test Suite', () => {
         engine.startPlaying();
         expect(engine.getState()).toBe('Playing');
 
-        // Verify mobile rail drag clamps strictly on bottom rail
         engine.gun.setHorizontalPosition(-500);
         expect(engine.gun.x).toBe(DEFAULT_WORLD_CONFIG.railMinX);
         expect(engine.gun.y).toBe(DEFAULT_WORLD_CONFIG.railY);

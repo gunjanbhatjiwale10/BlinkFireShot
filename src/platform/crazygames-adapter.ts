@@ -3,6 +3,7 @@ export type PlatformSdkState =
   | 'initializing'
   | 'ready'
   | 'failed'
+  | 'timed-out'
   | 'unavailable';
 
 export type PlatformEnvironment = 'crazygames' | 'local' | 'disabled' | 'standalone';
@@ -80,6 +81,7 @@ export interface PlatformAdapter extends PlatformDataProvider {
   readonly environment: PlatformEnvironment;
   readonly platformMuteAudio: boolean;
   readonly systemInfo: PlatformSystemInfo;
+  readonly initError: string | null;
   init(): Promise<PlatformSdkState>;
   notifyLoadingStart(): void;
   notifyLoadingStop(): void;
@@ -90,28 +92,44 @@ export interface PlatformAdapter extends PlatformDataProvider {
   dispose(): void;
 }
 
+export interface CrazyGamesAdapterOptions {
+  /**
+   * Safety ceiling for awaiting SDK.init() before falling back to standalone mode
+   * so slow host/network handshakes succeed cleanly without ever hanging indefinitely.
+   * Defaults to 10,000 ms (replaces the earlier overly aggressive 3,000 ms cap).
+   */
+  initTimeoutMs?: number;
+}
+
+const DEFAULT_SDK_INIT_TIMEOUT_MS = 10_000;
+
 /**
- * Section 14 & CrazyGames SDK v3 Release-Hardened Adapter
- * - Loads safely behind an adapter interface; core game runs 100% standalone if SDK is absent or fails.
- * - Guards loadingStart/loadingStop and gameplayStart/gameplayStop against duplicate or contradictory calls.
- * - Reads initial game.settings.muteAudio and subscribes to subsequent settings changes.
+ * Section 14 & RC1 P0/P1 — Hardened CrazyGames HTML5 SDK v3 Adapter
+ * - Deduplicates concurrent/repeated init() calls (prevents duplicate SDK initialization).
+ * - Uses a generous 10s safety ceiling (configurable for tests) with clean timer cleanup so slow
+ *   valid SDK handshakes complete without false timeouts while still preventing infinite hangs.
+ * - Guards loadingStart/loadingStop and gameplayStart/gameplayStop against duplicate/contradictory calls.
+ * - Reads initial game.settings.muteAudio and subscribes to dynamic settings changes.
  * - Reads user.systemInfo / user.getSystemInfo() for desktop/mobile/tablet device classification.
- * - Exposes CrazyGames Data Module (guest + logged-in) without ever falsely claiming save success.
- * - Contains zero external ad networks, payment flows, or unapproved monetization.
+ * - Exposes CrazyGames Data Module (LocalStorage-like API) without inventing SDK methods or claiming
+ *   unverified cross-device cloud sync.
  */
 export class CrazyGamesAdapter implements PlatformAdapter {
   private _state: PlatformSdkState = 'not-detected';
   private _environment: PlatformEnvironment = 'standalone';
   private _platformMuteAudio = false;
   private _systemInfo: PlatformSystemInfo = { deviceType: 'unknown' };
+  private _initError: string | null = null;
   private sdk: CrazyGamesGlobalSDK | null = null;
+  private initTimeoutMs: number;
+  private initPromise: Promise<PlatformSdkState> | null = null;
   private loadingStarted = false;
   private loadingStopped = false;
   private gameplayActive = false;
   private onPlatformMuteChange: ((muted: boolean) => void) | null = null;
   private boundSettingsListener: ((settings: CrazyGamesSettings) => void) | null = null;
 
-  constructor(injectedSdk?: CrazyGamesGlobalSDK | null) {
+  constructor(injectedSdk?: CrazyGamesGlobalSDK | null, options?: CrazyGamesAdapterOptions) {
     if (injectedSdk !== undefined) {
       this.sdk = injectedSdk;
     } else if (typeof window !== 'undefined' && window.CrazyGames?.SDK) {
@@ -119,6 +137,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
     } else {
       this.sdk = null;
     }
+    this.initTimeoutMs = Math.max(50, options?.initTimeoutMs ?? DEFAULT_SDK_INIT_TIMEOUT_MS);
   }
 
   public get state(): PlatformSdkState {
@@ -135,6 +154,10 @@ export class CrazyGamesAdapter implements PlatformAdapter {
 
   public get systemInfo(): PlatformSystemInfo {
     return this._systemInfo;
+  }
+
+  public get initError(): string | null {
+    return this._initError;
   }
 
   public setMuteListener(cb: ((muted: boolean) => void) | null): void {
@@ -167,8 +190,19 @@ export class CrazyGamesAdapter implements PlatformAdapter {
     };
   }
 
-  public async init(): Promise<PlatformSdkState> {
-    // Re-check global window in case script loaded asynchronously before bootstrap
+  /**
+   * Idempotent SDK initialization.
+   * Subsequent or concurrent calls return the same initialization promise and never re-invoke SDK.init().
+   */
+  public init(): Promise<PlatformSdkState> {
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+    this.initPromise = this.performInit();
+    return this.initPromise;
+  }
+
+  private async performInit(): Promise<PlatformSdkState> {
     if (!this.sdk && typeof window !== 'undefined' && window.CrazyGames?.SDK) {
       this.sdk = window.CrazyGames.SDK;
     }
@@ -176,18 +210,29 @@ export class CrazyGamesAdapter implements PlatformAdapter {
     if (!this.sdk) {
       this._state = 'not-detected';
       this._environment = 'standalone';
+      this._initError = null;
       return this._state;
     }
 
     this._state = 'initializing';
+    this._initError = null;
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     try {
       if (typeof this.sdk.init === 'function') {
-        await Promise.race([
-          Promise.resolve(this.sdk.init()),
-          new Promise<void>((_, reject) =>
-            setTimeout(() => reject(new Error('SDK initialization timeout')), 3000)
-          ),
-        ]);
+        const timeoutErr = new Error(
+          `CrazyGames SDK initialization timed out after ${this.initTimeoutMs}ms`
+        );
+        const initCall = Promise.resolve().then(() => this.sdk!.init!());
+        const timeoutPromise = new Promise<void>((_, reject) => {
+          timeoutHandle = setTimeout(() => reject(timeoutErr), this.initTimeoutMs);
+        });
+
+        await Promise.race([initCall, timeoutPromise]);
+        if (timeoutHandle !== null) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
       }
 
       this._environment = this.normalizeEnvironment(this.sdk.environment);
@@ -204,7 +249,7 @@ export class CrazyGamesAdapter implements PlatformAdapter {
         this.onPlatformMuteChange(initialMute);
       }
 
-      // 2. Subscribe to subsequent platform settings changes (prevent duplicate listener registration)
+      // 2. Subscribe to subsequent platform settings changes (single registration)
       if (
         !this.boundSettingsListener &&
         typeof this.sdk.game?.addSettingsChangeListener === 'function'
@@ -230,17 +275,23 @@ export class CrazyGamesAdapter implements PlatformAdapter {
       }
 
       this._state = 'ready';
-    } catch {
-      // Initialization failure must never crash or block standalone gameplay
-      this._state = 'failed';
+    } catch (err) {
+      if (timeoutHandle !== null) {
+        clearTimeout(timeoutHandle);
+        timeoutHandle = null;
+      }
+      const message = err instanceof Error ? err.message : 'SDK initialization failed';
+      this._initError = message;
+      this._state = message.includes('timed out') ? 'timed-out' : 'failed';
       this._environment = 'standalone';
     }
+
     return this._state;
   }
 
   /**
    * True when running in an active CrazyGames SDK environment ('crazygames' or QA 'local').
-   * False in standalone browsers, disabled SDK environments, or when SDK init failed.
+   * False in standalone browsers, disabled SDK environments, or when SDK init failed/timed out.
    */
   public isCrazyGamesEnvironment(): boolean {
     return (
@@ -271,7 +322,6 @@ export class CrazyGamesAdapter implements PlatformAdapter {
   public notifyLoadingStop(): void {
     if (this.loadingStopped) return;
     if (this._state !== 'ready') return;
-    // Never emit loadingStop unless loadingStart was issued cleanly
     if (!this.loadingStarted) return;
     this.loadingStopped = true;
     try {

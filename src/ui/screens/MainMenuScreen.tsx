@@ -21,9 +21,18 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
       {state.saveWarning && (
         <div
           role="alert"
-          className="mb-6 px-4 py-3 rounded-lg bg-amber-950/40 border border-amber-700/50 text-sm text-amber-200"
+          className="mb-6 px-4 py-3 rounded-lg bg-amber-950/40 border border-amber-700/50 text-sm text-amber-200 flex flex-wrap items-center justify-between gap-3"
         >
-          {state.saveWarning}
+          <span>{state.saveWarning}</span>
+          {state.corruptPlatformSaveDetected && (
+            <button
+              type="button"
+              onClick={() => gameStore.navigate('settings')}
+              className="px-3 py-1.5 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              Open Save Recovery
+            </button>
+          )}
         </div>
       )}
 
