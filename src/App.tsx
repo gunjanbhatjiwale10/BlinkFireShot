@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { gameStore } from './state/game-store';
-import { TopNavBar } from './ui/components/TopNavBar';
+import { OverlayModal } from './ui/components/OverlayModal';
 import { AchievementsScreen } from './ui/screens/AchievementsScreen';
 import { GameplayScreen } from './ui/screens/GameplayScreen';
 import { HowToPlayScreen } from './ui/screens/HowToPlayScreen';
@@ -23,23 +23,35 @@ export default function App() {
     return <LoadingScreen state={state} />;
   }
 
-  if (state.screen === 'gameplay') {
-    return <GameplayScreen state={state} />;
-  }
+  const isModalOpen =
+    state.screen === 'modes' ||
+    state.screen === 'levels' ||
+    state.screen === 'weapons' ||
+    state.screen === 'statistics' ||
+    state.screen === 'achievements' ||
+    state.screen === 'settings' ||
+    state.screen === 'help';
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#0B1220] text-slate-100 overflow-hidden">
-      <TopNavBar state={state} />
-      <main className="flex-1 min-h-0 overflow-y-auto bfs-scroll">
-        {state.screen === 'menu' && <MainMenuScreen state={state} />}
-        {state.screen === 'modes' && <ModeSelectScreen state={state} />}
-        {state.screen === 'levels' && <LevelSelectScreen state={state} />}
-        {state.screen === 'weapons' && <WeaponInventoryScreen state={state} />}
-        {state.screen === 'statistics' && <StatisticsScreen state={state} />}
-        {state.screen === 'achievements' && <AchievementsScreen state={state} />}
-        {state.screen === 'settings' && <SettingsScreen state={state} />}
-        {state.screen === 'help' && <HowToPlayScreen />}
-      </main>
+    <div className="relative h-dvh w-screen bg-[#080E1A] text-slate-100 overflow-hidden select-none">
+      {/* Persistent Full-Screen Live Phaser 4 Arena + Docked Score HUD */}
+      <GameplayScreen state={state} />
+
+      {/* Compact Floating Arcade Menu Over Live Arena */}
+      {state.screen === 'menu' && <MainMenuScreen state={state} />}
+
+      {/* Compact Tabbed Overlay Modals Over Live Arena (Zero Outer Page Scroll) */}
+      {isModalOpen && (
+        <OverlayModal state={state}>
+          {state.screen === 'modes' && <ModeSelectScreen state={state} />}
+          {state.screen === 'levels' && <LevelSelectScreen state={state} />}
+          {state.screen === 'weapons' && <WeaponInventoryScreen state={state} />}
+          {state.screen === 'statistics' && <StatisticsScreen state={state} />}
+          {state.screen === 'achievements' && <AchievementsScreen state={state} />}
+          {state.screen === 'settings' && <SettingsScreen state={state} />}
+          {state.screen === 'help' && <HowToPlayScreen />}
+        </OverlayModal>
+      )}
     </div>
   );
 }

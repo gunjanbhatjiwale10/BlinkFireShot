@@ -1789,6 +1789,68 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(DEFAULT_WORLD_CONFIG).toEqual(baseSnapshot);
   });
 
+  it('FINAL-SINGLE-SCREEN-LIVE-STAGE: bootstrap preloads Ready arena without premature gameplayStart, previewMode switches theme live, playFromMenu starts in 1 click, and overlay modals pause & return cleanly', async () => {
+    const startSpy = vi.fn();
+    const stopSpy = vi.fn();
+    const cgAdapter = new CrazyGamesAdapter({
+      environment: 'crazygames',
+      init: async () => {},
+      game: {
+        gameplayStart: startSpy,
+        gameplayStop: stopSpy,
+        loadingStart: () => {},
+        loadingStop: () => {},
+      },
+      data: {
+        getItem: () => null,
+        setItem: () => {},
+      },
+    });
+    const store = new GameStore({
+      storage: createMemoryStorage(),
+      platform: cgAdapter,
+      settingsSaveDebounceMs: 0,
+    });
+
+    await store.bootstrap();
+    // Live arena is preloaded in Ready state behind the floating menu; gameplayStart MUST NOT fire yet
+    expect(store.getSnapshot().screen).toBe('menu');
+    expect(store.engine.getState()).toBe('Ready');
+    expect(store.engine.getActiveLevel()?.modeId).toBe('herbivores');
+    expect(startSpy).toHaveBeenCalledTimes(0);
+
+    // Switching mode in floating menu updates live arena immediately while staying in menu + Ready
+    store.previewMode('carnivores');
+    expect(store.getSnapshot().screen).toBe('menu');
+    expect(store.getSnapshot().selectedMode).toBe('carnivores');
+    expect(store.engine.getActiveLevel()?.modeId).toBe('carnivores');
+    expect(store.engine.getState()).toBe('Ready');
+    expect(startSpy).toHaveBeenCalledTimes(0);
+
+    // Opening a modal from menu and closing returns to menu
+    store.navigate('statistics');
+    expect(store.getSnapshot().screen).toBe('statistics');
+    store.closeModal();
+    expect(store.getSnapshot().screen).toBe('menu');
+
+    // One-click playFromMenu enters gameplay & starts simulation immediately
+    store.playFromMenu();
+    expect(store.getSnapshot().screen).toBe('gameplay');
+    expect(store.engine.getState()).toBe('Playing');
+    expect(startSpy).toHaveBeenCalledTimes(1);
+
+    // Opening an overlay modal during active gameplay pauses simulation, emits gameplayStop, and closeModal returns to gameplay
+    store.navigate('settings');
+    expect(store.getSnapshot().screen).toBe('settings');
+    expect(store.engine.getState()).toBe('Paused');
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    store.closeModal();
+    expect(store.getSnapshot().screen).toBe('gameplay');
+    expect(store.engine.getState()).toBe('Paused');
+
+    store.dispose();
+  });
+
   it('FINAL-METADATA-SECURITY: metadata.json removes stale Gemini capability and zero secrets/external fonts exist', () => {
     const rootDir = path.resolve(import.meta.dirname, '../..');
     const meta = JSON.parse(fs.readFileSync(path.join(rootDir, 'metadata.json'), 'utf-8'));

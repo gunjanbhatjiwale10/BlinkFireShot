@@ -94,6 +94,8 @@ export class GameStore {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Guards against sending gameplayStop merely on passive focus/tab visibility loss */
   private suppressNextStopNotification = false;
+  /** Tracks whether closing an overlay modal returns to the floating menu or gameplay stage */
+  private modalReturnScreen: 'menu' | 'gameplay' = 'menu';
 
   constructor(options?: GameStoreOptions) {
     this.saveManager = new SaveManager(options?.storage);
@@ -269,6 +271,14 @@ export class GameStore {
     const loadOutcome = await this.saveManager.initializePersistence(mode, this.platform);
     this.applyLoadedSave(loadOutcome);
 
+    // Preload active level in Ready state so the live full-screen arena renders immediately behind the floating menu
+    const preloadMode = this.snapshot.selectedMode;
+    const preloadLevel = this.snapshot.save.modes[preloadMode].highestUnlockedLevel;
+    this.engine.loadLevel(
+      getLevelDefinition(preloadMode, preloadLevel),
+      this.snapshot.save.selectedWeapon
+    );
+
     // 3. Emit loadingStop ONLY after SDK init and authoritative save load complete
     this.platform.notifyLoadingStop();
 
@@ -415,6 +425,11 @@ export class GameStore {
 
   public navigate(screen: ScreenId): void {
     this.audio.playUiClick();
+    if (this.snapshot.screen === 'menu' || this.snapshot.screen === 'gameplay') {
+      if (screen !== 'menu' && screen !== 'gameplay' && screen !== 'loading') {
+        this.modalReturnScreen = this.snapshot.screen;
+      }
+    }
     if (screen !== 'gameplay') {
       this.suppressNextStopNotification = false;
       this.platform.notifyGameplayStop();
@@ -430,9 +445,62 @@ export class GameStore {
     this.emitChange();
   }
 
+  /** Closes any open overlay modal and returns to either the floating menu or active gameplay stage. */
+  public closeModal(): void {
+    this.navigate(this.modalReturnScreen);
+  }
+
+  /** Switches the active mode and preloads its highest unlocked level in Ready state for instant live arena preview. */
+  public previewMode(modeId: ModeId): void {
+    this.audio.playUiClick();
+    const highestUnlocked = this.snapshot.save.modes[modeId].highestUnlockedLevel;
+    const levelDef = getLevelDefinition(modeId, highestUnlocked);
+    this.platform.notifyGameplayStop();
+    this.audio.stopMusic();
+    this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
+    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+
+    this.snapshot = {
+      ...this.snapshot,
+      selectedMode: modeId,
+      selectedLevelNumber: highestUnlocked,
+      lastResult: null,
+    };
+    this.emitChange();
+  }
+
+  /** One-click launch from the floating arcade menu: loads and immediately starts the selected level. */
+  public playFromMenu(modeId?: ModeId, levelNumber?: number): void {
+    const targetMode = modeId ?? this.snapshot.selectedMode;
+    const modeRec = this.snapshot.save.modes[targetMode];
+    const targetLevel = Math.max(
+      1,
+      Math.min(modeRec.highestUnlockedLevel, levelNumber ?? modeRec.highestUnlockedLevel)
+    );
+    const levelDef = getLevelDefinition(targetMode, targetLevel);
+
+    this.audio.playUiClick();
+    this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
+    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+    this.modalReturnScreen = 'gameplay';
+
+    this.snapshot = {
+      ...this.snapshot,
+      selectedMode: targetMode,
+      selectedLevelNumber: targetLevel,
+      lastResult: null,
+      screen: 'gameplay',
+    };
+    this.engine.startPlaying();
+    this.emitChange();
+  }
+
   public selectMode(modeId: ModeId): void {
     this.audio.playUiClick();
     const highestUnlocked = this.snapshot.save.modes[modeId].highestUnlockedLevel;
+    const levelDef = getLevelDefinition(modeId, highestUnlocked);
+    this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
+    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
     this.snapshot = {
       ...this.snapshot,
       selectedMode: modeId,
@@ -451,6 +519,7 @@ export class GameStore {
     this.platform.notifyGameplayStop();
     this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
     this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+    this.modalReturnScreen = 'gameplay';
 
     this.snapshot = {
       ...this.snapshot,
@@ -561,6 +630,7 @@ export class GameStore {
       this.audio.setPlatformMute(this.platform.platformMuteAudio);
       this.engine.weapons.setUnlockedWeapons(fresh.unlockedWeapons);
       this.engine.weapons.selectWeapon(fresh.selectedWeapon);
+      this.engine.loadLevel(getLevelDefinition('herbivores', 1), fresh.selectedWeapon);
       this.snapshot = {
         ...this.snapshot,
         save: fresh,

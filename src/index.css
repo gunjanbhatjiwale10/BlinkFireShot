@@ -14,7 +14,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0b1220;
+    overflow: hidden;
+    background-color: #080e1a;
     font-family: var(--font-sans);
     touch-action: manipulation;
     user-select: none;
@@ -37,7 +38,14 @@
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Custom subtle scrollbars for menus/level grids */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom subtle scrollbars for bounded modal bodies */
 .bfs-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
