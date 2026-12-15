@@ -1,15 +1,42 @@
-export const APP_VERSION = '1.0.0';
-export const CONFIG_VERSION = '1.0.0';
-export const SAVE_SCHEMA_VERSION = 1;
+export const APP_VERSION = '1.1.0';
+export const CONFIG_VERSION = '1.1.0';
+export const SAVE_SCHEMA_VERSION = 2;
 
-export type ModeId = 'herbivores' | 'carnivores' | 'omnivores' | 'fruits' | 'vegetables';
+export type ModeId = 'animal-kingdom' | 'fruit-veggie-world';
+
+export type LegacyModeId =
+  | 'herbivores'
+  | 'carnivores'
+  | 'omnivores'
+  | 'fruits'
+  | 'vegetables';
 
 export type WeaponId =
+  | 'basic-blaster'
+  | 'double-barrel'
+  | 'rapid-shooter'
+  | 'precision-blaster'
+  | 'advanced-blaster'
+  | 'elite-blaster';
+
+export type LegacyWeaponId =
   | 'basic-rifle'
   | 'double-barrel'
   | 'rapid-shooter'
   | 'advanced-shooter'
   | 'elite-rifle';
+
+export type ChapterAtmosphereType =
+  | 'green-forest'
+  | 'savannah-adventure'
+  | 'wild-jungle'
+  | 'arctic-frontier'
+  | 'animal-finale'
+  | 'sunny-orchard'
+  | 'tropical-paradise'
+  | 'vegetable-farm'
+  | 'harvest-valley'
+  | 'fantasy-garden-finale';
 
 export type SpawnDirection =
   | 'top'
@@ -62,6 +89,29 @@ export interface WorldConfig {
   lowerEntryReachableY: number;
 }
 
+export interface ChapterTheme {
+  skyTop: string;
+  skyBottom: string;
+  horizonColor: string;
+  midgroundColor: string;
+  groundColor: string;
+  railColor: string;
+  accentColor: string;
+  atmosphereType: ChapterAtmosphereType;
+}
+
+export interface ChapterDefinition {
+  chapterId: string;
+  modeId: ModeId;
+  chapterNumber: 1 | 2 | 3 | 4 | 5;
+  displayName: string;
+  subtitle: string;
+  levelStart: number; // 1, 51, 101, 151, 201
+  levelEnd: number; // 50, 100, 150, 200, 250
+  levelCount: number; // 50
+  theme: ChapterTheme;
+}
+
 export interface ModeTheme {
   skyTop: string;
   skyBottom: string;
@@ -70,7 +120,7 @@ export interface ModeTheme {
   railColor: string;
   accentColor: string;
   badgeText: string;
-  atmosphereType: 'savanna' | 'canyon' | 'woodland' | 'orchard' | 'garden';
+  atmosphereType: ChapterAtmosphereType;
 }
 
 export interface ModeDefinition {
@@ -82,6 +132,9 @@ export interface ModeDefinition {
   endConditionSummary: string;
   scoringSummary: string;
   specialMechanicSummary: string;
+  consolidatedLegacyModes: LegacyModeId[];
+  totalLevels: number; // 250
+  chapters: ChapterDefinition[];
   theme: ModeTheme;
   configurationVersion: string;
 }
@@ -89,6 +142,7 @@ export interface ModeDefinition {
 export interface TargetDefinition {
   targetId: string;
   modeId: ModeId;
+  legacyCategory: LegacyModeId;
   displayName: string;
   assetKey: string;
   animationKey: string;
@@ -106,16 +160,31 @@ export interface TargetDefinition {
   configurationVersion: string;
 }
 
+export type WeaponUnlockType = 'starter' | 'achievement';
+
+export interface WeaponVisualProfile {
+  silhouette: 'basic' | 'double-barrel' | 'rapid' | 'precision' | 'advanced' | 'elite';
+  bodyHex: string;
+  secondaryHex: string;
+  muzzleFlashStyle: 'burst' | 'twin-spark' | 'pulse-ring' | 'diamond-pin' | 'plasma-star' | 'solar-flare';
+  trailStyle: 'classic' | 'twin-streak' | 'dashed-bolt' | 'needle-beam' | 'energy-ribbon' | 'gilded-comet';
+  recoilKickPx: number;
+}
+
 export interface WeaponDefinition {
   weaponId: WeaponId;
   displayName: string;
   description: string;
-  unlockLevel: number;
+  unlockType: WeaponUnlockType;
+  unlockLevel: number; // 1 for starters, 0 when achievement-gated
+  unlockAchievementId?: string;
+  unlockRequirementSummary: string;
+  /** Equal gameplay baseline parameters across all 6 weapons (visual/audio differentiation only). */
   projectileSpeed: number;
   fireIntervalMs: number;
   reloadDurationMs: number;
   magazineCapacity: number;
-  aimStability: number; // 0..1 (1 = rock solid reticle / zero drift)
+  aimStability: number; // 0..1
   alternatingBarrels: boolean;
   allowHoldRepeat: boolean;
   projectileAsset: string;
@@ -123,6 +192,7 @@ export interface WeaponDefinition {
   fireAudio: string;
   reloadAudio: string;
   accentHex: string;
+  visualProfile: WeaponVisualProfile;
   enabled: boolean;
   configurationVersion: string;
 }
@@ -165,7 +235,12 @@ export interface LevelRewards {
 export interface LevelDefinition {
   levelId: string;
   modeId: ModeId;
-  levelNumber: number; // 1..100
+  levelNumber: number; // 1..250
+  chapterNumber: 1 | 2 | 3 | 4 | 5;
+  chapterId: string;
+  chapterName: string;
+  chapterLevelNumber: number; // 1..50
+  legacySourceIds: string[];
   difficultyBand: number; // 1..8
   difficultyLabel: string;
   maxConcurrentTargets: number;
@@ -198,6 +273,9 @@ export interface LevelResultSummary {
   levelId: string;
   modeId: ModeId;
   levelNumber: number;
+  chapterNumber: 1 | 2 | 3 | 4 | 5;
+  chapterName: string;
+  chapterLevelNumber: number;
   completed: boolean;
   failureReason?: 'escapes' | 'timeout' | 'ammo-exhausted' | 'targets-depleted';
   finalScore: number;
@@ -231,6 +309,8 @@ export interface AchievementDefinition {
   title: string;
   description: string;
   goal: number;
+  rewardWeaponId?: WeaponId;
+  featured?: boolean;
   metricKey:
     | 'totalHits'
     | 'bestAccuracy'
@@ -238,7 +318,9 @@ export interface AchievementDefinition {
     | 'bestStreak'
     | 'grenadeTargetsAffected'
     | 'bestModeCompletedCount'
-    | 'highestLevelCompleted';
+    | 'highestLevelCompleted'
+    | 'qualifyingLevels85Count'
+    | 'qualifyingLevels90Count';
 }
 
 export interface PlayerSettings {
@@ -253,12 +335,15 @@ export interface PlayerSettings {
 }
 
 export interface ModeProgressRecord {
-  highestUnlockedLevel: number; // 1..100
-  completedLevels: Record<number, {
-    bestScore: number;
-    bestAccuracy: number;
-    completions: number;
-  }>;
+  highestUnlockedLevel: number; // 1..250
+  completedLevels: Record<
+    number,
+    {
+      bestScore: number;
+      bestAccuracy: number;
+      completions: number;
+    }
+  >;
   stats: {
     gamesPlayed: number;
     levelsCompleted: number;
@@ -271,19 +356,34 @@ export interface ModeProgressRecord {
   };
 }
 
-export interface SaveDataV1 {
-  schemaVersion: 1;
+export interface LegacyMigrationAudit {
+  fromSchemaVersion: number;
+  migratedAt: string;
+  legacyHighestGlobalLevel: number;
+  legacyCompletedCount: number;
+  legacyModesSummary: Record<string, number>;
+}
+
+export interface SaveDataV2 {
+  schemaVersion: 2;
   savedAt: string;
   checksum: string;
   selectedWeapon: WeaponId;
   unlockedWeapons: WeaponId[];
   highestGlobalLevelCompleted: number;
+  /** Deduplicated canonical level keys ("<modeId>-<001..250>") completed with >=85% individual shooting accuracy */
+  qualifyingLevels85: string[];
+  /** Deduplicated canonical level keys ("<modeId>-<001..250>") completed with >=90% individual shooting accuracy */
+  qualifyingLevels90: string[];
   modes: Record<ModeId, ModeProgressRecord>;
-  achievements: Record<string, {
-    unlocked: boolean;
-    unlockedAt?: string;
-    progress: number;
-  }>;
+  achievements: Record<
+    string,
+    {
+      unlocked: boolean;
+      unlockedAt?: string;
+      progress: number;
+    }
+  >;
   lifetimeStats: {
     totalScore: number;
     totalShotsFired: number;
@@ -299,13 +399,20 @@ export interface SaveDataV1 {
     playTimeSec: number;
   };
   settings: PlayerSettings;
+  migratedFromLegacy?: LegacyMigrationAudit;
 }
+
+/** Alias kept for ergonomic internal imports while preserving explicit schemaVersion: 2 */
+export type SaveDataV1 = SaveDataV2;
 
 export interface ActiveHudSnapshot {
   gameplayState: GameplayState;
   modeId: ModeId;
   levelNumber: number;
   levelId: string;
+  chapterNumber: 1 | 2 | 3 | 4 | 5;
+  chapterName: string;
+  chapterLevelNumber: number;
   score: number;
   combo: number;
   bestStreak: number;

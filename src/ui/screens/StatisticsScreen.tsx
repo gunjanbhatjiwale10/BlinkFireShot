@@ -81,7 +81,7 @@ export function StatisticsScreen({ state }: StatisticsScreenProps) {
                     <td className="py-2 px-4 font-sans font-semibold text-slate-100">
                       {mode.displayName}
                     </td>
-                    <td className="py-2 px-3">{cleared}/100</td>
+                    <td className="py-2 px-3">{cleared}/250</td>
                     <td className="py-2 px-3">{rec.stats.gamesPlayed}</td>
                     <td className="py-2 px-3 text-amber-300 font-semibold">
                       {rec.stats.totalScore.toLocaleString()}

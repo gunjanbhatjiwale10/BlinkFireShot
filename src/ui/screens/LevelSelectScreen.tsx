@@ -1,61 +1,63 @@
 import { useEffect, useState } from 'react';
 import { Check, Lock, Play } from 'lucide-react';
-import { DIFFICULTY_BANDS, LEVELS_BY_MODE } from '../../data/levels';
-import { MODES, MODE_MAP } from '../../data/modes';
+import { getChapterLevels } from '../../data/levels';
+import { getChapterForLevel, MODES, MODE_MAP } from '../../data/modes';
 import { gameStore, type AppStateSnapshot } from '../../state/game-store';
 
 interface LevelSelectScreenProps {
   state: AppStateSnapshot;
 }
 
-function getBandForLevel(levelNum: number): number {
-  const found = DIFFICULTY_BANDS.find((b) => levelNum >= b.minLevel && levelNum <= b.maxLevel);
-  return found ? found.band : 1;
-}
-
 export function LevelSelectScreen({ state }: LevelSelectScreenProps) {
   const mode = MODE_MAP[state.selectedMode];
   const modeRec = state.save.modes[state.selectedMode];
-  const allLevels = LEVELS_BY_MODE[state.selectedMode];
-  const [activeBand, setActiveBand] = useState<number>(() =>
-    getBandForLevel(modeRec.highestUnlockedLevel)
-  );
+  const defaultChapter = getChapterForLevel(
+    state.selectedMode,
+    modeRec.highestUnlockedLevel
+  ).chapterNumber;
+
+  const [activeChapterNum, setActiveChapterNum] = useState<1 | 2 | 3 | 4 | 5>(defaultChapter);
 
   useEffect(() => {
-    setActiveBand(getBandForLevel(modeRec.highestUnlockedLevel));
+    setActiveChapterNum(
+      getChapterForLevel(state.selectedMode, modeRec.highestUnlockedLevel).chapterNumber
+    );
   }, [state.selectedMode, modeRec.highestUnlockedLevel]);
 
-  const filteredLevels =
-    activeBand === 0
-      ? allLevels
-      : allLevels.filter((l) => l.difficultyBand === activeBand);
+  const activeChapter = mode.chapters[activeChapterNum - 1];
+  const chapterLevels = getChapterLevels(state.selectedMode, activeChapterNum);
+  const completedInMode = Object.keys(modeRec.completedLevels).length;
 
-  const completedCount = Object.keys(modeRec.completedLevels).length;
+  let completedInChapter = 0;
+  for (let n = activeChapter.levelStart; n <= activeChapter.levelEnd; n++) {
+    if (modeRec.completedLevels[n]) completedInChapter += 1;
+  }
 
   return (
     <div className="space-y-3">
-      {/* Header + Mode Switcher + Play Next CTA */}
+      {/* Header + 2-World Toggle + Play Next CTA */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-50">
-            {mode.displayName} Campaign
+            {mode.displayName} — Chapters & Levels
           </h2>
           <p className="text-xs text-slate-400">
-            {completedCount}/100 cleared · Next unlocked: Level {modeRec.highestUnlockedLevel}
+            World Progress: <strong className="text-slate-200">{completedInMode}/250</strong> · Next
+            unlocked: Level {modeRec.highestUnlockedLevel}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-0.5 bg-slate-950/75 border border-slate-800 rounded-lg overflow-x-auto">
+          <div className="flex items-center gap-1 p-0.5 bg-slate-950/80 border border-slate-800 rounded-lg">
             {MODES.map((m) => (
               <button
                 key={m.modeId}
                 type="button"
                 onClick={() => gameStore.selectMode(m.modeId)}
-                className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   m.modeId === state.selectedMode
-                    ? 'bg-slate-800 text-amber-300'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {m.displayName}
@@ -74,41 +76,81 @@ export function LevelSelectScreen({ state }: LevelSelectScreenProps) {
         </div>
       </div>
 
-      {/* Compact Difficulty Band Filter Tabs (Default to active band so grid fits in 1 screen) */}
-      <div className="flex items-center gap-1 p-1 bg-slate-950/70 border border-slate-800 rounded-lg overflow-x-auto">
-        {DIFFICULTY_BANDS.map((band) => (
-          <button
-            key={band.band}
-            type="button"
-            onClick={() => setActiveBand(band.band)}
-            className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeBand === band.band
-                ? 'bg-amber-400 text-slate-950'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800'
-            }`}
-          >
-            {band.minLevel === band.maxLevel
-              ? `L${band.minLevel}`
-              : `L${band.minLevel}–${band.maxLevel}`}{' '}
-            · {band.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setActiveBand(0)}
-          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeBand === 0
-              ? 'bg-amber-400 text-slate-950'
-              : 'text-slate-300 hover:text-white hover:bg-slate-800'
-          }`}
-        >
-          All (1–100)
-        </button>
+      {/* 5 Chapter Selector Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        {mode.chapters.map((ch) => {
+          let chCleared = 0;
+          for (let n = ch.levelStart; n <= ch.levelEnd; n++) {
+            if (modeRec.completedLevels[n]) chCleared += 1;
+          }
+          const isSelected = ch.chapterNumber === activeChapterNum;
+          const isUnlocked = modeRec.highestUnlockedLevel >= ch.levelStart;
+          const isComplete = chCleared === 50;
+
+          return (
+            <button
+              key={ch.chapterId}
+              type="button"
+              onClick={() => setActiveChapterNum(ch.chapterNumber)}
+              className={`rounded-lg border p-2 text-left transition-all cursor-pointer relative overflow-hidden ${
+                isSelected
+                  ? 'bg-slate-900 border-amber-400 ring-1 ring-amber-400/40'
+                  : isUnlocked
+                  ? 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                  : 'bg-slate-950/40 border-slate-800/70 opacity-75 hover:opacity-100'
+              }`}
+            >
+              <div
+                className="absolute inset-x-0 top-0 h-1"
+                style={{ backgroundColor: ch.theme.accentColor }}
+              />
+              <div className="flex items-center justify-between text-[10px] font-mono mt-0.5">
+                <span className="font-bold" style={{ color: ch.theme.accentColor }}>
+                  CH {ch.chapterNumber}
+                </span>
+                <span className="text-slate-300">
+                  {chCleared}/50
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs font-bold text-slate-100 leading-tight truncate">
+                {ch.displayName}
+              </p>
+              <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                <span>
+                  L{ch.levelStart}–{ch.levelEnd}
+                </span>
+                {isComplete ? (
+                  <Check className="w-3 h-3 text-emerald-400" />
+                ) : !isUnlocked ? (
+                  <Lock className="w-3 h-3 text-slate-500" />
+                ) : null}
+              </div>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Compact Level Grid */}
-      <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-5 lg:grid-cols-10 gap-2">
-        {filteredLevels.map((lvl) => {
+      {/* Active Chapter Banner Strip */}
+      <div
+        className="rounded-lg border border-slate-800 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
+        style={{
+          background: `linear-gradient(100deg, ${activeChapter.theme.skyTop}dd, ${activeChapter.theme.skyBottom}99)`,
+        }}
+      >
+        <div>
+          <p className="font-display text-sm font-extrabold text-white">
+            Chapter {activeChapter.chapterNumber}: {activeChapter.displayName}
+          </p>
+          <p className="text-[11px] text-white/85">{activeChapter.subtitle}</p>
+        </div>
+        <span className="font-mono text-xs font-bold text-white bg-slate-950/45 px-2.5 py-1 rounded-md">
+          {completedInChapter} / 50 Cleared
+        </span>
+      </div>
+
+      {/* 50-Level Chapter Grid */}
+      <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+        {chapterLevels.map((lvl) => {
           const isUnlocked = lvl.levelNumber <= modeRec.highestUnlockedLevel;
           const record = modeRec.completedLevels[lvl.levelNumber];
           const isNext = lvl.levelNumber === modeRec.highestUnlockedLevel;
@@ -119,8 +161,8 @@ export function LevelSelectScreen({ state }: LevelSelectScreenProps) {
               type="button"
               disabled={!isUnlocked}
               onClick={() => gameStore.launchLevel(mode.modeId, lvl.levelNumber)}
-              aria-label={`Level ${lvl.levelNumber}${isUnlocked ? '' : ' locked'}`}
-              className={`relative p-2.5 rounded-lg border text-left transition-all flex flex-col justify-between min-h-[64px] ${
+              aria-label={`Chapter ${lvl.chapterNumber} Level ${lvl.chapterLevelNumber} (World Level ${lvl.levelNumber})${isUnlocked ? '' : ' locked'}`}
+              className={`relative p-2 rounded-lg border text-left transition-all flex flex-col justify-between min-h-[58px] ${
                 !isUnlocked
                   ? 'bg-slate-950/35 border-slate-800/60 text-slate-600 cursor-not-allowed'
                   : isNext
@@ -131,18 +173,18 @@ export function LevelSelectScreen({ state }: LevelSelectScreenProps) {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-mono text-sm font-bold tabular-nums">
+                <span className="font-mono text-xs font-bold tabular-nums">
                   {lvl.levelNumber}
                 </span>
                 {!isUnlocked ? (
                   <Lock className="w-3 h-3 text-slate-600" />
                 ) : record ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <Check className="w-3 h-3 text-emerald-400" />
                 ) : null}
               </div>
-              <div className="mt-1 text-[10px] font-mono tabular-nums">
+              <div className="mt-0.5 text-[10px] font-mono tabular-nums truncate">
                 {record ? (
-                  <span className="text-emerald-300">{record.bestScore.toLocaleString()}</span>
+                  <span className="text-emerald-300">{record.bestAccuracy.toFixed(0)}%</span>
                 ) : isNext ? (
                   <span className="text-amber-300 font-sans font-semibold">Next</span>
                 ) : isUnlocked ? (

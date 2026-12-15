@@ -254,24 +254,41 @@ export class AudioManager {
   public playShoot(weaponId: WeaponId): void {
     if (!this.canPlay('shoot', 55)) return;
     switch (weaponId) {
-      case 'basic-rifle':
-        this.playTone(540, 140, 0.09, 'triangle', 0.34);
+      case 'basic-blaster':
+        this.playTone(540, 145, 0.09, 'triangle', 0.34);
         break;
       case 'double-barrel':
-        this.playTone(420, 95, 0.12, 'sawtooth', 0.32);
+        this.playTone(410, 92, 0.12, 'sawtooth', 0.32);
+        this.playTone(230, 75, 0.1, 'triangle', 0.2);
         break;
       case 'rapid-shooter':
-        this.playTone(680, 220, 0.07, 'square', 0.22);
+        this.playTone(720, 230, 0.07, 'square', 0.22);
         break;
-      case 'advanced-shooter':
-        this.playTone(820, 210, 0.09, 'sine', 0.34);
-        this.playTone(410, 120, 0.08, 'triangle', 0.2);
+      case 'precision-blaster':
+        this.playTone(1040, 320, 0.08, 'sine', 0.28);
+        this.playTone(520, 210, 0.06, 'triangle', 0.18);
         break;
-      case 'elite-rifle':
-        this.playTone(920, 240, 0.1, 'triangle', 0.34);
-        this.playTone(460, 140, 0.09, 'sine', 0.24);
+      case 'advanced-blaster':
+        this.playTone(840, 220, 0.095, 'sine', 0.33);
+        this.playTone(420, 130, 0.085, 'triangle', 0.22);
+        break;
+      case 'elite-blaster':
+        this.playTone(960, 260, 0.11, 'triangle', 0.34);
+        this.playTone(480, 150, 0.095, 'sine', 0.25);
+        this.scheduleTone(28, () => this.playTone(1280, 760, 0.06, 'sine', 0.16));
         break;
     }
+  }
+
+  public playWeaponUnlock(): void {
+    if (!this.canPlay('weapon-unlock', 300)) return;
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    fanfare.forEach((n, idx) => {
+      this.scheduleTone(idx * 85, () => {
+        this.playTone(n, n * 1.015, 0.22, 'triangle', 0.32);
+        this.playTone(n * 0.5, n * 0.505, 0.18, 'sine', 0.18);
+      });
+    });
   }
 
   public playReload(): void {

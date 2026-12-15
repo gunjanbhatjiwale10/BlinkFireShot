@@ -10,6 +10,7 @@ import type {
   WeaponId,
 } from '../config/types';
 import { validateConfigurations } from '../config/validator';
+import { ACHIEVEMENT_CATALOG } from '../data/achievements';
 import { getLevelDefinition } from '../data/levels';
 import type { MobileInputState } from '../game/BlinkFireShotScene';
 import {
@@ -54,6 +55,7 @@ export interface AppStateSnapshot {
   selectedLevelNumber: number;
   hud: ActiveHudSnapshot;
   lastResult: LevelResultSummary | null;
+  pendingWeaponReveals: Array<{ weaponId: WeaponId; achievementId: string }>;
 }
 
 export interface GameStoreOptions {
@@ -154,10 +156,11 @@ export class GameStore {
       platformDeviceType: this.platform.systemInfo.deviceType,
       platformMuteAudio: this.platform.platformMuteAudio,
       save: initialSave,
-      selectedMode: 'herbivores',
+      selectedMode: 'animal-kingdom',
       selectedLevelNumber: 1,
       hud: this.engine.getHudSnapshot(),
       lastResult: null,
+      pendingWeaponReveals: [],
     };
   }
 
@@ -557,9 +560,19 @@ export class GameStore {
 
   public playNextLevel(): void {
     const modeId = this.snapshot.selectedMode;
-    const nextNum = Math.min(100, this.snapshot.selectedLevelNumber + 1);
+    const nextNum = Math.min(250, this.snapshot.selectedLevelNumber + 1);
     const unlocked = this.snapshot.save.modes[modeId].highestUnlockedLevel;
     this.launchLevel(modeId, Math.min(unlocked, nextNum));
+  }
+
+  public dismissWeaponReveal(): void {
+    if (this.snapshot.pendingWeaponReveals.length === 0) return;
+    this.audio.playUiClick();
+    this.snapshot = {
+      ...this.snapshot,
+      pendingWeaponReveals: this.snapshot.pendingWeaponReveals.slice(1),
+    };
+    this.emitChange();
   }
 
   public selectWeapon(weaponId: WeaponId): boolean {
@@ -630,13 +643,14 @@ export class GameStore {
       this.audio.setPlatformMute(this.platform.platformMuteAudio);
       this.engine.weapons.setUnlockedWeapons(fresh.unlockedWeapons);
       this.engine.weapons.selectWeapon(fresh.selectedWeapon);
-      this.engine.loadLevel(getLevelDefinition('herbivores', 1), fresh.selectedWeapon);
+      this.engine.loadLevel(getLevelDefinition('animal-kingdom', 1), fresh.selectedWeapon);
       this.snapshot = {
         ...this.snapshot,
         save: fresh,
-        selectedMode: 'herbivores',
+        selectedMode: 'animal-kingdom',
         selectedLevelNumber: 1,
         lastResult: null,
+        pendingWeaponReveals: [],
         saveWarning: outcome.warning ?? null,
         saveStorageStatus: outcome.storageStatus,
         persistenceMode: outcome.mode,
@@ -670,9 +684,23 @@ export class GameStore {
     );
 
     this.engine.weapons.setUnlockedWeapons(updatedSave.unlockedWeapons);
+
+    const newReveals: Array<{ weaponId: WeaponId; achievementId: string }> = [];
+    for (const unlockedWeaponId of enrichedResult.newlyUnlockedWeapons) {
+      const ach = ACHIEVEMENT_CATALOG.find((a) => a.rewardWeaponId === unlockedWeaponId);
+      newReveals.push({
+        weaponId: unlockedWeaponId,
+        achievementId: ach?.id ?? 'sharp-shooter',
+      });
+    }
+    if (newReveals.length > 0) {
+      this.audio.playWeaponUnlock();
+    }
+
     this.snapshot = {
       ...this.snapshot,
       lastResult: enrichedResult,
+      pendingWeaponReveals: [...this.snapshot.pendingWeaponReveals, ...newReveals],
     };
     // Level completion/failure is a critical checkpoint -> flush immediately
     this.persistSave(updatedSave, { debounce: false });

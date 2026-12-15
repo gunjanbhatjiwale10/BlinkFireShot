@@ -1,22 +1,52 @@
-import type { LevelResultSummary, SaveDataV1, WeaponId } from '../config/types';
-import { ACHIEVEMENTS } from '../data/achievements';
-import { WEAPONS } from '../data/weapons';
+import type {
+  LevelResultSummary,
+  ModeId,
+  SaveDataV2,
+  WeaponId,
+} from '../config/types';
+import {
+  ACHIEVEMENT_CATALOG,
+  MASTER_MARKSMAN_ACCURACY_THRESHOLD,
+  SHARP_SHOOTER_ACCURACY_THRESHOLD,
+} from '../data/achievements';
+import { pad3 } from '../data/level-migration-map';
+import { STARTING_WEAPON_IDS } from '../data/weapons';
+
+export interface ProgressionUpdateOutcome {
+  updatedSave: SaveDataV2;
+  enrichedResult: LevelResultSummary;
+}
+
+export function getCanonicalLevelKey(modeId: ModeId, levelNumber: number): string {
+  return `${modeId}-${pad3(Math.max(1, Math.min(250, Math.floor(levelNumber))))}`;
+}
 
 /**
- * Section 7.5 & 8.4 — ProgressionManager
- * Handles per-mode campaign completion, shared global weapon unlocks, personal bests,
- * lifetime/mode stats, and single-trigger achievements.
+ * ProgressionManager (v1.1)
+ * - Unlocks next level up to 250 within the active mode upon completion.
+ * - Tracks deduplicated unique completed levels meeting >=85% (Sharp Shooter -> Advanced Blaster)
+ *   and >=90% (Master Marksman -> Elite Blaster) individual shooting accuracy.
+ * - Grenade hits are excluded from accuracy (already handled by ScoreManager's individual accuracy).
+ * - Failed levels and replays of already-qualifying levels never duplicate achievement progress.
+ * - Never awards duplicate weapon unlocks once a weapon is unlocked.
  */
 export class ProgressionManager {
   public applyLevelResult(
-    currentSave: SaveDataV1,
+    currentSave: SaveDataV2,
     result: LevelResultSummary
-  ): { updatedSave: SaveDataV1; enrichedResult: LevelResultSummary } {
-    // Deep clone save cleanly so mutations remain pure & predictable
-    const next: SaveDataV1 = JSON.parse(JSON.stringify(currentSave));
-    const modeRec = next.modes[result.modeId];
+  ): ProgressionUpdateOutcome {
+    const save: SaveDataV2 = structuredClone(currentSave);
+    const modeRec = save.modes[result.modeId];
+    const nowIso = new Date().toISOString();
 
-    // Update mode & lifetime stats
+    // Ensure all 4 starting weapons are always present
+    for (const starter of STARTING_WEAPON_IDS) {
+      if (!save.unlockedWeapons.includes(starter)) {
+        save.unlockedWeapons.push(starter);
+      }
+    }
+
+    // 1. Update per-mode & lifetime statistics
     modeRec.stats.gamesPlayed += 1;
     modeRec.stats.totalScore += result.finalScore;
     modeRec.stats.totalHits += result.individualShotHits;
@@ -25,93 +55,114 @@ export class ProgressionManager {
     modeRec.stats.totalGrenadeTargets += result.targetsAffectedByGrenades;
     modeRec.stats.bestStreak = Math.max(modeRec.stats.bestStreak, result.bestStreak);
 
-    next.lifetimeStats.totalScore += result.finalScore;
-    next.lifetimeStats.totalShotsFired += result.shotsFired;
-    next.lifetimeStats.totalIndividualHits += result.individualShotHits;
-    next.lifetimeStats.totalMisses += result.misses;
-    next.lifetimeStats.totalTargetsDestroyed += result.targetsDestroyed;
-    next.lifetimeStats.totalTargetsEscaped += result.targetsEscaped;
-    next.lifetimeStats.totalGrenadesUsed += result.grenadesUsed;
-    next.lifetimeStats.totalGrenadeTargetsAffected += result.targetsAffectedByGrenades;
-    next.lifetimeStats.bestStreak = Math.max(next.lifetimeStats.bestStreak, result.bestStreak);
-    next.lifetimeStats.playTimeSec = Math.round(next.lifetimeStats.playTimeSec + result.durationSec);
-
-    if (result.completed && result.shotsFired > 0) {
-      next.lifetimeStats.bestAccuracy = Math.max(
-        next.lifetimeStats.bestAccuracy,
-        result.accuracyPercent
-      );
-      if (result.misses === 0 && result.individualShotHits > 0) {
-        next.lifetimeStats.perfectRounds += 1;
-      }
-    }
-
-    const prevRecord = modeRec.completedLevels[result.levelNumber];
-    const previousBestScore = prevRecord?.bestScore ?? 0;
-    let isNewPersonalBest = false;
-
-    if (result.completed) {
-      if (!prevRecord) {
-        modeRec.stats.levelsCompleted += 1;
-      }
-      if (result.finalScore > previousBestScore) {
-        isNewPersonalBest = true;
-      }
-      modeRec.completedLevels[result.levelNumber] = {
-        bestScore: Math.max(previousBestScore, result.finalScore),
-        bestAccuracy: Math.max(prevRecord?.bestAccuracy ?? 0, result.accuracyPercent),
-        completions: (prevRecord?.completions ?? 0) + 1,
-      };
-
-      if (result.levelNumber < 100 && modeRec.highestUnlockedLevel <= result.levelNumber) {
-        modeRec.highestUnlockedLevel = result.levelNumber + 1;
-      }
-
-      if (result.levelNumber > next.highestGlobalLevelCompleted) {
-        next.highestGlobalLevelCompleted = result.levelNumber;
-      }
-    }
-
-    // Evaluate shared global weapon unlocks
-    const newlyUnlockedWeapons: WeaponId[] = [];
-    for (const weapon of WEAPONS) {
-      if (!weapon.enabled) continue;
-      if (next.unlockedWeapons.includes(weapon.weaponId)) continue;
-      const meetsThreshold =
-        weapon.unlockLevel <= 1 || next.highestGlobalLevelCompleted >= weapon.unlockLevel;
-      if (meetsThreshold) {
-        next.unlockedWeapons.push(weapon.weaponId);
-        newlyUnlockedWeapons.push(weapon.weaponId);
-      }
-    }
-
-    // Evaluate achievements (trigger once)
-    const bestModeCompletedCount = Math.max(
-      ...Object.values(next.modes).map((m) => Object.keys(m.completedLevels).length)
+    save.lifetimeStats.totalScore += result.finalScore;
+    save.lifetimeStats.totalShotsFired += result.shotsFired;
+    save.lifetimeStats.totalIndividualHits += result.individualShotHits;
+    save.lifetimeStats.totalMisses += result.misses;
+    save.lifetimeStats.totalTargetsDestroyed += result.targetsDestroyed;
+    save.lifetimeStats.totalTargetsEscaped += result.targetsEscaped;
+    save.lifetimeStats.totalGrenadesUsed += result.grenadesUsed;
+    save.lifetimeStats.totalGrenadeTargetsAffected += result.targetsAffectedByGrenades;
+    save.lifetimeStats.bestStreak = Math.max(save.lifetimeStats.bestStreak, result.bestStreak);
+    save.lifetimeStats.playTimeSec = Number(
+      (save.lifetimeStats.playTimeSec + result.durationSec).toFixed(1)
     );
 
-    const metrics: Record<string, number> = {
-      totalHits: next.lifetimeStats.totalIndividualHits,
-      bestAccuracy: next.lifetimeStats.bestAccuracy,
-      perfectRounds: next.lifetimeStats.perfectRounds,
-      bestStreak: next.lifetimeStats.bestStreak,
-      grenadeTargetsAffected: next.lifetimeStats.totalGrenadeTargetsAffected,
+    const existingLvl = modeRec.completedLevels[result.levelNumber];
+    const previousBestScore = existingLvl?.bestScore ?? 0;
+    let isNewPersonalBest = false;
+
+    const qualifying85 = new Set<string>(save.qualifyingLevels85 ?? []);
+    const qualifying90 = new Set<string>(save.qualifyingLevels90 ?? []);
+
+    // 2. Apply completion progress & deduplicated accuracy qualification (ONLY on completed levels!)
+    if (result.completed) {
+      if (result.shotsFired > 0) {
+        save.lifetimeStats.bestAccuracy = Math.max(
+          save.lifetimeStats.bestAccuracy,
+          result.accuracyPercent
+        );
+      }
+
+      if (result.misses === 0 && result.targetsEscaped === 0 && result.shotsFired > 0) {
+        save.lifetimeStats.perfectRounds += 1;
+      }
+
+      isNewPersonalBest = result.finalScore > previousBestScore;
+      modeRec.completedLevels[result.levelNumber] = {
+        bestScore: Math.max(previousBestScore, result.finalScore),
+        bestAccuracy: Math.max(existingLvl?.bestAccuracy ?? 0, result.accuracyPercent),
+        completions: (existingLvl?.completions ?? 0) + 1,
+      };
+      modeRec.stats.levelsCompleted = Object.keys(modeRec.completedLevels).length;
+
+      // Unlock next level in this mode (up to 250)
+      const nextLevel = Math.min(250, result.levelNumber + 1);
+      modeRec.highestUnlockedLevel = Math.max(modeRec.highestUnlockedLevel, nextLevel);
+
+      save.highestGlobalLevelCompleted = Math.max(
+        save.highestGlobalLevelCompleted,
+        result.levelNumber
+      );
+
+      // Record unique level qualification for Sharp Shooter (>=85%) & Master Marksman (>=90%)
+      // Strictly requires completed level AND at least 1 individual shot fired (grenade-only clears don't count!)
+      if (result.shotsFired > 0) {
+        const canonicalKey = getCanonicalLevelKey(result.modeId, result.levelNumber);
+        if (result.accuracyPercent >= SHARP_SHOOTER_ACCURACY_THRESHOLD) {
+          qualifying85.add(canonicalKey);
+        }
+        if (result.accuracyPercent >= MASTER_MARKSMAN_ACCURACY_THRESHOLD) {
+          qualifying90.add(canonicalKey);
+        }
+      }
+    }
+
+    save.qualifyingLevels85 = Array.from(qualifying85).sort();
+    save.qualifyingLevels90 = Array.from(qualifying90).sort();
+
+    // 3. Evaluate achievements & achievement-gated weapon unlocks (preventing duplicates)
+    const bestModeCompletedCount = Math.max(
+      ...Object.values(save.modes).map((m) => Object.keys(m.completedLevels).length)
+    );
+
+    const metrics = {
+      totalHits: save.lifetimeStats.totalIndividualHits,
+      bestAccuracy: save.lifetimeStats.bestAccuracy,
+      perfectRounds: save.lifetimeStats.perfectRounds,
+      bestStreak: save.lifetimeStats.bestStreak,
+      grenadeTargetsAffected: save.lifetimeStats.totalGrenadeTargetsAffected,
       bestModeCompletedCount,
-      highestLevelCompleted: next.highestGlobalLevelCompleted,
+      highestLevelCompleted: save.highestGlobalLevelCompleted,
+      qualifyingLevels85Count: save.qualifyingLevels85.length,
+      qualifyingLevels90Count: save.qualifyingLevels90.length,
     };
 
     const newlyUnlockedAchievements: string[] = [];
-    for (const ach of ACHIEVEMENTS) {
-      const currentAch = next.achievements[ach.id] ?? { unlocked: false, progress: 0 };
-      const metricValue = metrics[ach.metricKey] ?? 0;
-      currentAch.progress = Math.min(ach.goal, metricValue);
+    const newlyUnlockedWeapons: WeaponId[] = [];
 
-      if (!currentAch.unlocked && metricValue >= ach.goal) {
-        currentAch.unlocked = true;
-        currentAch.unlockedAt = new Date().toISOString();
+    for (const ach of ACHIEVEMENT_CATALOG) {
+      const currentMetric = metrics[ach.metricKey];
+      const existing = save.achievements[ach.id] ?? { unlocked: false, progress: 0 };
+      const progress = Math.min(ach.goal, currentMetric);
+      const justUnlocked = !existing.unlocked && currentMetric >= ach.goal;
+
+      if (justUnlocked) {
         newlyUnlockedAchievements.push(ach.id);
       }
-      next.achievements[ach.id] = currentAch;
+
+      const isNowUnlocked = existing.unlocked || justUnlocked;
+      save.achievements[ach.id] = {
+        unlocked: isNowUnlocked,
+        unlockedAt: existing.unlockedAt ?? (justUnlocked ? nowIso : undefined),
+        progress,
+      };
+
+      // Grant weapon reward strictly once when achievement is unlocked
+      if (ach.rewardWeaponId && isNowUnlocked && !save.unlockedWeapons.includes(ach.rewardWeaponId)) {
+        save.unlockedWeapons.push(ach.rewardWeaponId);
+        newlyUnlockedWeapons.push(ach.rewardWeaponId);
+      }
     }
 
     const enrichedResult: LevelResultSummary = {
@@ -122,9 +173,6 @@ export class ProgressionManager {
       previousBestScore,
     };
 
-    return {
-      updatedSave: next,
-      enrichedResult,
-    };
+    return { updatedSave: save, enrichedResult };
   }
 }

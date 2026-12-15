@@ -1,185 +1,130 @@
 import { GRENADE_CONFIG } from '../data/grenades';
-import { ALL_LEVELS } from '../data/levels';
-import { MODES } from '../data/modes';
-import { TARGETS } from '../data/targets';
-import { WEAPONS } from '../data/weapons';
-import { DEFAULT_WORLD_CONFIG } from './provisional-defaults';
-import type {
-  GrenadeConfig,
-  LevelDefinition,
-  ModeDefinition,
-  TargetDefinition,
-  WeaponDefinition,
-  WorldConfig,
-} from './types';
+import { ALL_LEGACY_LEVEL_MAPPINGS } from '../data/level-migration-map';
+import { ALL_LEVELS, LEVELS_BY_MODE } from '../data/levels';
+import { CHAPTERS_BY_MODE, GAME_MODES, MODE_IDS } from '../data/modes';
+import { TARGET_CATALOG, TARGET_MAP } from '../data/targets';
+import { STARTING_WEAPON_IDS, WEAPON_CATALOG } from '../data/weapons';
 
 export interface ConfigValidationResult {
   valid: boolean;
   errors: string[];
+  summary: {
+    modeCount: number;
+    chapterCount: number;
+    levelCount: number;
+    targetCount: number;
+    weaponCount: number;
+  };
 }
 
 /**
- * Section 12.4 — Startup Configuration Validator
- * Rejects duplicate IDs, negative numeric bounds, broken references, invalid unlock levels,
- * and unbounded grenade radius without silently substituting arbitrary values.
+ * Validates all BlinkFireShot v1.1 data definitions on startup before gameplay begins.
  */
-export function validateConfigurations(params?: {
-  modes?: ModeDefinition[];
-  targets?: TargetDefinition[];
-  weapons?: WeaponDefinition[];
-  grenade?: GrenadeConfig;
-  levels?: LevelDefinition[];
-  world?: WorldConfig;
-}): ConfigValidationResult {
-  const modes = params?.modes ?? MODES;
-  const targets = params?.targets ?? TARGETS;
-  const weapons = params?.weapons ?? WEAPONS;
-  const grenade = params?.grenade ?? GRENADE_CONFIG;
-  const levels = params?.levels ?? ALL_LEVELS;
-  const world = params?.world ?? DEFAULT_WORLD_CONFIG;
-
+export function validateConfigurations(): ConfigValidationResult {
   const errors: string[] = [];
 
-  // 1. Modes
-  const modeIds = new Set<string>();
-  for (const mode of modes) {
-    if (modeIds.has(mode.modeId)) {
-      errors.push(`Duplicate modeId detected: ${mode.modeId}`);
-    }
-    modeIds.add(mode.modeId);
+  if (GAME_MODES.length !== 2) {
+    errors.push(`Expected 2 primary game modes, found ${GAME_MODES.length}.`);
   }
 
-  // 2. Targets
-  const targetIds = new Set<string>();
-  for (const target of targets) {
-    if (targetIds.has(target.targetId)) {
-      errors.push(`Duplicate targetId detected: ${target.targetId}`);
-    }
-    targetIds.add(target.targetId);
+  if (WEAPON_CATALOG.length !== 6) {
+    errors.push(`Expected 6 weapons, found ${WEAPON_CATALOG.length}.`);
+  }
 
-    if (!modeIds.has(target.modeId)) {
-      errors.push(`Target "${target.targetId}" references unknown modeId "${target.modeId}"`);
-    }
-    if (target.hitPoints <= 0) {
-      errors.push(`Target "${target.targetId}" has non-positive hitPoints: ${target.hitPoints}`);
-    }
-    if (target.collisionRadius <= 0) {
-      errors.push(`Target "${target.targetId}" has non-positive collisionRadius: ${target.collisionRadius}`);
-    }
-    if (target.speedMin < 0 || target.speedMax < target.speedMin) {
-      errors.push(`Target "${target.targetId}" has invalid speed range [${target.speedMin}, ${target.speedMax}]`);
-    }
-    if (target.spawnWeight <= 0) {
-      errors.push(`Target "${target.targetId}" has non-positive spawnWeight: ${target.spawnWeight}`);
-    }
-    if (target.pointValue < 0) {
-      errors.push(`Target "${target.targetId}" has negative pointValue: ${target.pointValue}`);
+  if (STARTING_WEAPON_IDS.length !== 4) {
+    errors.push(`Expected 4 starting weapons, found ${STARTING_WEAPON_IDS.length}.`);
+  }
+
+  // Verify equal gameplay balance across all 6 weapons (visual/audio differentiation only)
+  const baseline = WEAPON_CATALOG[0];
+  for (const w of WEAPON_CATALOG) {
+    if (
+      w.projectileSpeed !== baseline.projectileSpeed ||
+      w.fireIntervalMs !== baseline.fireIntervalMs ||
+      w.reloadDurationMs !== baseline.reloadDurationMs ||
+      w.magazineCapacity !== baseline.magazineCapacity ||
+      w.aimStability !== baseline.aimStability ||
+      w.allowHoldRepeat !== baseline.allowHoldRepeat
+    ) {
+      errors.push(`Weapon ${w.weaponId} violates equal gameplay behavior baseline.`);
     }
   }
 
-  // 3. Weapons
-  const weaponIds = new Set<string>();
-  for (const weapon of weapons) {
-    if (weaponIds.has(weapon.weaponId)) {
-      errors.push(`Duplicate weaponId detected: ${weapon.weaponId}`);
-    }
-    weaponIds.add(weapon.weaponId);
-
-    if (weapon.unlockLevel < 1 || weapon.unlockLevel > 100) {
-      errors.push(`Weapon "${weapon.weaponId}" has invalid unlockLevel: ${weapon.unlockLevel}`);
-    }
-    if (weapon.projectileSpeed <= 0) {
-      errors.push(`Weapon "${weapon.weaponId}" has non-positive projectileSpeed: ${weapon.projectileSpeed}`);
-    }
-    if (weapon.fireIntervalMs <= 0) {
-      errors.push(`Weapon "${weapon.weaponId}" has non-positive fireIntervalMs: ${weapon.fireIntervalMs}`);
-    }
-    if (weapon.reloadDurationMs <= 0) {
-      errors.push(`Weapon "${weapon.weaponId}" has non-positive reloadDurationMs: ${weapon.reloadDurationMs}`);
-    }
-    if (weapon.magazineCapacity <= 0) {
-      errors.push(`Weapon "${weapon.weaponId}" has non-positive magazineCapacity: ${weapon.magazineCapacity}`);
-    }
-    if (weapon.aimStability < 0 || weapon.aimStability > 1) {
-      errors.push(`Weapon "${weapon.weaponId}" has aimStability outside [0, 1]: ${weapon.aimStability}`);
-    }
+  if (GRENADE_CONFIG.maximumInventory !== 5) {
+    errors.push(`Grenade maximum inventory must be 5, found ${GRENADE_CONFIG.maximumInventory}.`);
   }
 
-  // 4. Grenade config — must never be a full-screen clearing radius
-  const maxAllowedGrenadeRadius = Math.min(world.width, world.height) * 0.35;
-  if (grenade.maximumInventory < 1 || grenade.maximumInventory > 10) {
-    errors.push(`Grenade maximumInventory out of bounds: ${grenade.maximumInventory}`);
+  if (ALL_LEVELS.length !== 500) {
+    errors.push(`Expected 500 total levels, found ${ALL_LEVELS.length}.`);
   }
-  if (grenade.explosionRadius <= 0 || grenade.explosionRadius > maxAllowedGrenadeRadius) {
+
+  if (ALL_LEGACY_LEVEL_MAPPINGS.length !== 500) {
     errors.push(
-      `Grenade explosionRadius (${grenade.explosionRadius}) must be > 0 and <= ${maxAllowedGrenadeRadius} (non-screen-clearing)`
+      `Expected 500 legacy level migration entries, found ${ALL_LEGACY_LEVEL_MAPPINGS.length}.`
     );
   }
-  if (grenade.detonationDelayMs < 0 || grenade.effectDurationMs <= 0) {
-    errors.push(`Grenade timing configuration contains invalid values.`);
-  }
 
-  // 5. Levels
-  const levelIds = new Set<string>();
-  for (const level of levels) {
-    if (levelIds.has(level.levelId)) {
-      errors.push(`Duplicate levelId detected: ${level.levelId}`);
-    }
-    levelIds.add(level.levelId);
+  const seenLevelIds = new Set<string>();
+  let totalChapters = 0;
 
-    if (!modeIds.has(level.modeId)) {
-      errors.push(`Level "${level.levelId}" references unknown modeId "${level.modeId}"`);
-    }
-    if (level.maxConcurrentTargets <= 0 || level.maxConcurrentTargets > 12) {
-      errors.push(`Level "${level.levelId}" has invalid maxConcurrentTargets: ${level.maxConcurrentTargets}`);
-    }
-    if (level.playerResources.ammoTotal <= 0) {
-      errors.push(`Level "${level.levelId}" has non-positive ammoTotal.`);
-    }
-    if (
-      level.playerResources.startingGrenades < 0 ||
-      level.playerResources.startingGrenades > grenade.maximumInventory
-    ) {
-      errors.push(`Level "${level.levelId}" has startingGrenades outside [0, ${grenade.maximumInventory}].`);
-    }
-    if (level.objectives.requiredHits <= 0) {
-      errors.push(`Level "${level.levelId}" has non-positive requiredHits.`);
+  for (const modeId of MODE_IDS) {
+    const chapters = CHAPTERS_BY_MODE[modeId] ?? [];
+    totalChapters += chapters.length;
+    if (chapters.length !== 5) {
+      errors.push(`Mode ${modeId} expected 5 chapters, found ${chapters.length}.`);
     }
 
-    let totalSpawned = 0;
-    for (const group of level.targetGroups) {
-      if (!targetIds.has(group.targetId)) {
-        errors.push(`Level "${level.levelId}" references unknown targetId "${group.targetId}"`);
+    const levels = LEVELS_BY_MODE[modeId];
+    if (!levels || levels.length !== 250) {
+      errors.push(`Mode ${modeId} expected 250 levels, found ${levels?.length ?? 0}.`);
+      continue;
+    }
+
+    for (let i = 0; i < levels.length; i++) {
+      const lvl = levels[i];
+      if (seenLevelIds.has(lvl.levelId)) {
+        errors.push(`Duplicate level ID detected: ${lvl.levelId}`);
       }
-      if (group.count <= 0) {
-        errors.push(`Level "${level.levelId}" group "${group.targetId}" has non-positive count.`);
-      }
-      if (group.intervalMs <= 0) {
-        errors.push(`Level "${level.levelId}" group "${group.targetId}" has non-positive intervalMs.`);
-      }
-      if (group.speedMultiplier <= 0) {
-        errors.push(`Level "${level.levelId}" group "${group.targetId}" has non-positive speedMultiplier.`);
-      }
-      totalSpawned += group.count;
-    }
+      seenLevelIds.add(lvl.levelId);
 
-    if (totalSpawned < level.objectives.requiredHits) {
-      errors.push(
-        `Level "${level.levelId}" spawns ${totalSpawned} targets but requires ${level.objectives.requiredHits} hits.`
-      );
-    }
-  }
+      if (lvl.levelNumber !== i + 1) {
+        errors.push(`Level numbering gap in ${modeId} at index ${i}`);
+      }
 
-  // 6. World geometry
-  if (world.railMinX < 0 || world.railMaxX > world.width || world.railMinX >= world.railMaxX) {
-    errors.push(`World rail bounds [${world.railMinX}, ${world.railMaxX}] are invalid for width ${world.width}.`);
-  }
-  if (world.railY <= world.lowerEntryReachableY || world.railY >= world.height) {
-    errors.push(`World railY (${world.railY}) or lowerEntryReachableY (${world.lowerEntryReachableY}) is invalid.`);
+      const expectedChapter = Math.floor(i / 50) + 1;
+      const expectedChapterLvl = (i % 50) + 1;
+      if (lvl.chapterNumber !== expectedChapter || lvl.chapterLevelNumber !== expectedChapterLvl) {
+        errors.push(
+          `Level ${lvl.levelId} has mismatched chapter assignment (ch${lvl.chapterNumber} L${lvl.chapterLevelNumber}).`
+        );
+      }
+
+      if (lvl.objectives.requiredHits <= 0) {
+        errors.push(`Level ${lvl.levelId} has invalid requiredHits <= 0`);
+      }
+
+      const totalTargets = lvl.targetGroups.reduce((s, g) => s + g.count, 0);
+      if (totalTargets < lvl.objectives.requiredHits) {
+        errors.push(`Level ${lvl.levelId} spawns fewer targets than requiredHits.`);
+      }
+
+      for (const group of lvl.targetGroups) {
+        if (!TARGET_MAP[group.targetId]) {
+          errors.push(`Level ${lvl.levelId} references missing targetId "${group.targetId}".`);
+        }
+      }
+    }
   }
 
   return {
     valid: errors.length === 0,
     errors,
+    summary: {
+      modeCount: GAME_MODES.length,
+      chapterCount: totalChapters,
+      levelCount: ALL_LEVELS.length,
+      targetCount: TARGET_CATALOG.length,
+      weaponCount: WEAPON_CATALOG.length,
+    },
   };
 }

@@ -9,8 +9,8 @@ interface OverlayModalProps {
 }
 
 const MODAL_TABS: Array<{ id: ScreenId; label: string }> = [
-  { id: 'modes', label: 'Modes' },
-  { id: 'levels', label: 'Levels' },
+  { id: 'modes', label: 'Worlds' },
+  { id: 'levels', label: 'Chapters' },
   { id: 'weapons', label: 'Weapons' },
   { id: 'statistics', label: 'Scores' },
   { id: 'achievements', label: 'Awards' },
@@ -56,7 +56,7 @@ export function OverlayModal({ state, children }: OverlayModalProps) {
                   key={tab.id}
                   type="button"
                   onClick={() => gameStore.navigate(tab.id)}
-                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-amber-400 text-slate-950'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/80'

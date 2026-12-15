@@ -36,7 +36,7 @@ export class ProjectileManager {
   private createBlankEntity(): ProjectileEntity {
     return {
       shotId: '',
-      weaponId: 'basic-rifle',
+      weaponId: 'basic-blaster',
       active: false,
       x: 0,
       y: 0,

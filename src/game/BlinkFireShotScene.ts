@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import type { AudioManager } from '../audio/audio-manager';
 import type { ModeId, PlayerSettings } from '../config/types';
-import { MODE_MAP } from '../data/modes';
+import { getChapterForLevel } from '../data/modes';
+import { WEAPON_MAP } from '../data/weapons';
 import type { GameplayEngine, VisualEffectEvent } from '../systems/gameplay-engine';
 import { registerTargetTextures } from './texture-generator';
 
@@ -77,7 +78,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     return cached;
   }
 
-  private currentBackdropMode: ModeId | null = null;
+  private currentBackdropKey: string | null = null;
   private pointerWorldX = 640;
   private pointerWorldY = 260;
   private mouseFireDown = false;
@@ -174,7 +175,8 @@ export class BlinkFireShotScene extends Phaser.Scene {
     }
 
     if (this.bgGraphics) {
-      this.drawBackdrop(this.engine.getActiveLevel()?.modeId ?? 'herbivores');
+      const lvl = this.engine.getActiveLevel();
+      this.drawBackdrop(lvl?.modeId ?? 'animal-kingdom', lvl?.levelNumber ?? 1);
     }
   }
 
@@ -269,18 +271,28 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
     switch (fx.type) {
       case 'muzzle-flash': {
-        this.recoilOffset = 8;
-        this.audio?.playShoot(this.engine.weapons.getCurrentWeaponId());
+        const currentWeapon = this.engine.weapons.getCurrentWeapon();
+        this.recoilOffset = currentWeapon.visualProfile.recoilKickPx;
+        this.audio?.playShoot(currentWeapon.weaponId);
         if (this.rings.length < maxRings) {
+          const flashStyle = currentWeapon.visualProfile.muzzleFlashStyle;
+          const endRadius =
+            flashStyle === 'solar-flare'
+              ? 30
+              : flashStyle === 'plasma-star'
+              ? 26
+              : flashStyle === 'twin-spark'
+              ? 24
+              : 20;
           this.rings.push({
             x: fx.x,
             y: fx.y,
             startRadius: 4,
-            endRadius: 22,
+            endRadius,
             color: this.getHexColor(fx.colorHex),
             elapsedMs: 0,
-            durationMs: 110,
-            fillAlpha: 0.45,
+            durationMs: flashStyle === 'solar-flare' ? 145 : 110,
+            fillAlpha: flashStyle === 'diamond-pin' ? 0.55 : 0.42,
           });
         }
         break;
@@ -396,9 +408,13 @@ export class BlinkFireShotScene extends Phaser.Scene {
   public update(_time: number, delta: number): void {
     if (!this.engine) return;
 
-    const activeMode = this.engine.getActiveLevel()?.modeId ?? 'herbivores';
-    if (this.currentBackdropMode !== activeMode) {
-      this.drawBackdrop(activeMode);
+    const activeLvl = this.engine.getActiveLevel();
+    const activeMode: ModeId = activeLvl?.modeId ?? 'animal-kingdom';
+    const activeLevelNum = activeLvl?.levelNumber ?? 1;
+    const activeChapterNum = activeLvl?.chapterNumber ?? 1;
+    const backdropKey = `${activeMode}-ch${activeChapterNum}`;
+    if (this.currentBackdropKey !== backdropKey) {
+      this.drawBackdrop(activeMode, activeLevelNum);
     }
 
     // Gather normalized movement + action inputs
@@ -451,9 +467,10 @@ export class BlinkFireShotScene extends Phaser.Scene {
     }
   }
 
-  private drawBackdrop(modeId: ModeId): void {
-    this.currentBackdropMode = modeId;
-    const mode = MODE_MAP[modeId];
+  private drawBackdrop(modeId: ModeId, levelNumber: number): void {
+    const chapter = getChapterForLevel(modeId, levelNumber);
+    this.currentBackdropKey = `${modeId}-ch${chapter.chapterNumber}`;
+    const theme = chapter.theme;
     const g = this.bgGraphics;
     const w = this.engine?.world.width ?? 1280;
     const h = this.engine?.world.height ?? 720;
@@ -462,40 +479,83 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
     g.clear();
 
-    // Sky gradient bands
-    const topColor = Phaser.Display.Color.HexStringToColor(mode.theme.skyTop);
-    const botColor = Phaser.Display.Color.HexStringToColor(mode.theme.skyBottom);
-    const steps = 16;
-    const skyH = railY - 36;
+    // 1. Multi-stop 2.5D illustrated sky gradient
+    const topColor = Phaser.Display.Color.HexStringToColor(theme.skyTop);
+    const botColor = Phaser.Display.Color.HexStringToColor(theme.skyBottom);
+    const steps = 18;
+    const skyH = railY - 30;
     for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1);
       const col = Phaser.Display.Color.Interpolate.ColorWithColor(topColor, botColor, steps - 1, i);
       const hex = Phaser.Display.Color.GetColor(col.r, col.g, col.b);
       g.fillStyle(hex, 1);
       g.fillRect(0, (skyH / steps) * i, w, skyH / steps + 2);
-      void t;
     }
 
-    // Subtle atmospheric sun/moon glow
-    const horizonCol = Phaser.Display.Color.HexStringToColor(mode.theme.horizonColor).color;
-    const sunY = Math.max(125, Math.min(210, skyH * 0.24));
-    g.fillStyle(horizonCol, 0.22);
-    g.fillCircle(w * 0.78, sunY, 86);
-    g.fillStyle(0xffffff, 0.14);
-    g.fillCircle(w * 0.78, sunY, 48);
+    const horizonCol = this.getHexColor(theme.horizonColor);
+    const midCol = this.getHexColor(theme.midgroundColor);
+    const groundCol = this.getHexColor(theme.groundColor);
+    const accentCol = this.getHexColor(theme.accentColor);
 
-    // Distant silhouette layer matching mode theme
-    const groundCol = Phaser.Display.Color.HexStringToColor(mode.theme.groundColor).color;
-    const ridgeStep = Math.max(80, Math.round(w / 8));
-    g.fillStyle(horizonCol, 0.35);
+    // 2. Celestial accent (sun, twilight orb, or arctic aurora ribbons)
+    const sunX = modeId === 'animal-kingdom' ? w * 0.78 : w * 0.22;
+    const sunY = Math.max(118, Math.min(205, skyH * 0.24));
+    if (theme.atmosphereType === 'arctic-frontier') {
+      // Aurora ribbons
+      g.fillStyle(0x38bdf8, 0.14);
+      g.fillEllipse(w * 0.35, skyH * 0.22, w * 0.55, 70);
+      g.fillStyle(0x34d399, 0.14);
+      g.fillEllipse(w * 0.65, skyH * 0.28, w * 0.5, 62);
+    } else if (
+      theme.atmosphereType === 'fantasy-garden-finale' ||
+      theme.atmosphereType === 'animal-finale'
+    ) {
+      // Starlight + radiant moon/sunset halo
+      g.fillStyle(0xffffff, 0.35);
+      for (let s = 0; s < 18; s++) {
+        const sx = ((s * 173 + 47) % 100) * 0.01 * w;
+        const sy = ((s * 97 + 19) % 45) * 0.01 * skyH + 24;
+        g.fillCircle(sx, sy, s % 3 === 0 ? 2.4 : 1.5);
+      }
+      g.fillStyle(horizonCol, 0.26);
+      g.fillCircle(sunX, sunY, 92);
+      g.fillStyle(0xffffff, 0.2);
+      g.fillCircle(sunX, sunY, 50);
+    } else {
+      g.fillStyle(horizonCol, 0.24);
+      g.fillCircle(sunX, sunY, 88);
+      g.fillStyle(0xffffff, 0.18);
+      g.fillCircle(sunX, sunY, 48);
+    }
+
+    // Soft stylized clouds for daytime/sunset chapters
+    if (
+      theme.atmosphereType === 'sunny-orchard' ||
+      theme.atmosphereType === 'tropical-paradise' ||
+      theme.atmosphereType === 'vegetable-farm' ||
+      theme.atmosphereType === 'green-forest'
+    ) {
+      g.fillStyle(0xffffff, 0.14);
+      for (let c = 0; c < 4; c++) {
+        const cx = ((c * 29 + 12) % 92) * 0.01 * w;
+        const cy = 96 + (c % 2) * 44;
+        g.fillEllipse(cx, cy, 118, 34);
+        g.fillEllipse(cx + 34, cy - 10, 74, 28);
+      }
+    }
+
+    // 3. Far layered 2.5D horizon silhouette
+    const ridgeStep = Math.max(72, Math.round(w / 9));
+    g.fillStyle(horizonCol, 0.34);
     g.beginPath();
-    g.moveTo(0, railY - 40);
+    g.moveTo(0, railY - 36);
     for (let x = 0; x <= w + ridgeStep; x += ridgeStep) {
       const clampedX = Math.min(w, x);
-      const ridge =
-        mode.theme.atmosphereType === 'canyon'
-          ? (Math.round(x / ridgeStep) % 2 === 0 ? 110 : 70)
-          : Math.sin(clampedX * 0.008) * 34 + 68;
+      let ridge = Math.sin(clampedX * 0.0075 + chapter.chapterNumber) * 34 + 78;
+      if (theme.atmosphereType === 'arctic-frontier' || theme.atmosphereType === 'animal-finale') {
+        ridge = Math.round(x / ridgeStep) % 2 === 0 ? 128 : 68;
+      } else if (theme.atmosphereType === 'savannah-adventure') {
+        ridge = Math.round(x / ridgeStep) % 3 === 0 ? 94 : 62;
+      }
       g.lineTo(clampedX, railY - ridge);
     }
     g.lineTo(w, railY);
@@ -503,11 +563,92 @@ export class BlinkFireShotScene extends Phaser.Scene {
     g.closePath();
     g.fillPath();
 
-    // Lower deck behind gun rail (extends cleanly to full bottom edge on portrait & landscape)
-    g.fillStyle(groundCol, 0.92);
-    g.fillRect(0, railY - 34, w, Math.max(80, h - (railY - 34) + 16));
+    // 4. Midground 2.5D biome landmarks (pines, acacias, palms, orchard trees, farm barns, peaks)
+    g.fillStyle(midCol, 0.58);
+    g.beginPath();
+    g.moveTo(0, railY - 26);
+    for (let x = 0; x <= w + 90; x += 90) {
+      const cx = Math.min(w, x);
+      const hill = Math.cos(cx * 0.01 + chapter.chapterNumber * 1.4) * 20 + 48;
+      g.lineTo(cx, railY - hill);
+    }
+    g.lineTo(w, railY);
+    g.lineTo(0, railY);
+    g.closePath();
+    g.fillPath();
 
-    // Upper 180-degree horizontal firing plane guideline (subtle clear visual boundary)
+    const landmarkCount = Math.max(5, Math.floor(w / 220));
+    for (let i = 0; i < landmarkCount; i++) {
+      const lx = ((i + 0.5) / landmarkCount) * w;
+      const ly = railY - 36;
+      if (theme.atmosphereType === 'green-forest') {
+        // Layered pine silhouettes
+        g.fillStyle(midCol, 0.8);
+        g.fillTriangle(lx, ly - 74, lx - 28, ly, lx + 28, ly);
+        g.fillTriangle(lx, ly - 94, lx - 20, ly - 32, lx + 20, ly - 32);
+      } else if (theme.atmosphereType === 'savannah-adventure') {
+        // Flat-top acacia trees
+        g.fillStyle(midCol, 0.78);
+        g.fillRect(lx - 4, ly - 52, 8, 52);
+        g.fillEllipse(lx, ly - 54, 78, 22);
+      } else if (theme.atmosphereType === 'wild-jungle') {
+        // Broad jungle palms & hanging foliage
+        g.fillStyle(midCol, 0.8);
+        g.fillCircle(lx, ly - 32, 34);
+        g.fillCircle(lx + 24, ly - 18, 26);
+        g.fillStyle(accentCol, 0.18);
+        g.fillRect(lx - 2, 0, 3, 72 + (i % 3) * 28);
+      } else if (theme.atmosphereType === 'arctic-frontier') {
+        // Crystalline glacial spires
+        g.fillStyle(0xbae6fd, 0.28);
+        g.fillTriangle(lx, ly - 88, lx - 36, ly, lx + 36, ly);
+        g.fillStyle(0xffffff, 0.2);
+        g.fillTriangle(lx, ly - 88, lx, ly, lx + 22, ly);
+      } else if (theme.atmosphereType === 'sunny-orchard') {
+        // Fruit orchard tree canopies with subtle fruit accents
+        g.fillStyle(0x78350f, 0.65);
+        g.fillRect(lx - 5, ly - 38, 10, 38);
+        g.fillStyle(midCol, 0.85);
+        g.fillCircle(lx, ly - 52, 30);
+        g.fillStyle(0xfef08a, 0.5);
+        g.fillCircle(lx - 10, ly - 56, 4);
+        g.fillCircle(lx + 12, ly - 48, 4);
+      } else if (theme.atmosphereType === 'tropical-paradise') {
+        // Curved palm trunks + fronds
+        g.fillStyle(0x78350f, 0.6);
+        g.fillRect(lx - 4, ly - 64, 8, 64);
+        g.fillStyle(midCol, 0.85);
+        g.fillEllipse(lx - 20, ly - 64, 42, 12);
+        g.fillEllipse(lx + 20, ly - 64, 42, 12);
+        g.fillEllipse(lx, ly - 74, 38, 12);
+      } else if (theme.atmosphereType === 'vegetable-farm' && i === 1) {
+        // Iconic red cartoon farm barn silhouette
+        g.fillStyle(0x991b1b, 0.78);
+        g.fillRect(lx - 34, ly - 48, 68, 48);
+        g.fillTriangle(lx - 40, ly - 48, lx, ly - 76, lx + 40, ly - 48);
+        g.fillStyle(0xfef3c7, 0.55);
+        g.fillRect(lx - 10, ly - 24, 20, 24);
+      } else if (theme.atmosphereType === 'harvest-valley') {
+        // Golden hay bales & sunset trees
+        g.fillStyle(0xd97706, 0.65);
+        g.fillRoundedRect(lx - 22, ly - 26, 44, 26, 8);
+      } else if (
+        theme.atmosphereType === 'fantasy-garden-finale' ||
+        theme.atmosphereType === 'animal-finale'
+      ) {
+        // Illuminated botanical/canyon arches
+        g.lineStyle(3, accentCol, 0.35);
+        g.strokeCircle(lx, ly - 24, 34);
+      }
+    }
+
+    // 5. Lower deck behind gun rail (extends cleanly to full bottom edge)
+    g.fillStyle(groundCol, 0.95);
+    g.fillRect(0, railY - 34, w, Math.max(80, h - (railY - 34) + 16));
+    g.fillStyle(accentCol, 0.18);
+    g.fillRect(0, railY - 34, w, 3);
+
+    // 6. Upper 180-degree horizontal firing plane guideline
     g.lineStyle(1.5, 0xf8fafc, 0.22);
     for (let x = 28; x < w - 28; x += 22) {
       g.beginPath();
@@ -516,21 +657,21 @@ export class BlinkFireShotScene extends Phaser.Scene {
       g.strokePath();
     }
 
-    // Metallic bounded movement rail
+    // 7. Metallic bounded movement rail
     const railMinX = this.engine?.world.railMinX ?? 96;
     const railMaxX = this.engine?.world.railMaxX ?? 1184;
-    const railColor = Phaser.Display.Color.HexStringToColor(mode.theme.railColor).color;
+    const railColor = this.getHexColor(theme.railColor);
     g.fillStyle(railColor, 1);
     g.fillRoundedRect(railMinX - 18, railY - 7, railMaxX - railMinX + 36, 18, 9);
     g.lineStyle(2, 0x94a3b8, 0.45);
     g.strokeRoundedRect(railMinX - 18, railY - 7, railMaxX - railMinX + 36, 18, 9);
 
     // Inner track groove
-    g.fillStyle(0x0f172a, 0.7);
+    g.fillStyle(0x0f172a, 0.72);
     g.fillRoundedRect(railMinX, railY - 2, railMaxX - railMinX, 6, 3);
 
     // Rail boundary stop bumpers
-    g.fillStyle(0xf59e0b, 0.9);
+    g.fillStyle(accentCol, 0.92);
     g.fillRoundedRect(railMinX - 16, railY - 12, 10, 28, 3);
     g.fillRoundedRect(railMaxX + 6, railY - 12, 10, 28, 3);
   }
@@ -597,20 +738,68 @@ export class BlinkFireShotScene extends Phaser.Scene {
     const g = this.entityGraphics;
     g.clear();
 
-    // 1. Projectiles
+    // 1. Projectiles — visually differentiated trails per weapon (identical hitbox & speed)
     for (const p of this.engine.projectiles.getActiveProjectiles()) {
       const col = this.getHexColor(p.colorHex);
-      // Sleek directional tracer tail
-      const tailLen = 22;
+      const weaponDef = WEAPON_MAP[p.weaponId];
+      const trailStyle = weaponDef?.visualProfile.trailStyle ?? 'classic';
       const speed = Math.hypot(p.vx, p.vy) || 1;
       const nx = p.vx / speed;
       const ny = p.vy / speed;
+      const px = -ny;
+      const py = nx;
 
-      g.lineStyle(5, col, 0.45);
-      g.beginPath();
-      g.moveTo(p.x, p.y);
-      g.lineTo(p.x - nx * tailLen, p.y - ny * tailLen);
-      g.strokePath();
+      if (trailStyle === 'twin-streak') {
+        g.lineStyle(3, col, 0.55);
+        g.beginPath();
+        g.moveTo(p.x + px * 3, p.y + py * 3);
+        g.lineTo(p.x - nx * 24 + px * 3, p.y - ny * 24 + py * 3);
+        g.moveTo(p.x - px * 3, p.y - py * 3);
+        g.lineTo(p.x - nx * 24 - px * 3, p.y - ny * 24 - py * 3);
+        g.strokePath();
+      } else if (trailStyle === 'dashed-bolt') {
+        g.lineStyle(4, col, 0.65);
+        g.beginPath();
+        g.moveTo(p.x - nx * 4, p.y - ny * 4);
+        g.lineTo(p.x - nx * 13, p.y - ny * 13);
+        g.moveTo(p.x - nx * 18, p.y - ny * 18);
+        g.lineTo(p.x - nx * 26, p.y - ny * 26);
+        g.strokePath();
+      } else if (trailStyle === 'needle-beam') {
+        g.lineStyle(2.5, 0xe0f2fe, 0.8);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(p.x - nx * 32, p.y - ny * 32);
+        g.strokePath();
+      } else if (trailStyle === 'energy-ribbon') {
+        g.lineStyle(7, col, 0.35);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(p.x - nx * 28, p.y - ny * 28);
+        g.strokePath();
+        g.lineStyle(2.5, 0xf3e8ff, 0.9);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(p.x - nx * 22, p.y - ny * 22);
+        g.strokePath();
+      } else if (trailStyle === 'gilded-comet') {
+        g.lineStyle(8, 0xfacc15, 0.38);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(p.x - nx * 32, p.y - ny * 32);
+        g.strokePath();
+        g.lineStyle(3, 0xffffff, 0.95);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(p.x - nx * 24, p.y - ny * 24);
+        g.strokePath();
+      } else {
+        g.lineStyle(5, col, 0.48);
+        g.beginPath();
+        g.moveTo(p.x, p.y);
+        g.lineTo(p.x - nx * 22, p.y - ny * 22);
+        g.strokePath();
+      }
 
       g.fillStyle(0xffffff, 1);
       g.fillCircle(p.x, p.y, p.radius * 0.72);
@@ -693,42 +882,80 @@ export class BlinkFireShotScene extends Phaser.Scene {
       }
     }
 
-    // 2. Rotating barrel (drawn beneath turret cap, kicks back subtly on recoil without deforming body)
+    // 2. Rotating barrel (6 distinct weapon silhouettes; strictly visual differentiation)
     const cos = Math.cos(aim.angleRad);
     const sin = Math.sin(aim.angleRad);
     const px = -sin;
     const py = cos;
-    const len = weapon.weaponId === 'advanced-shooter' || weapon.weaponId === 'elite-rifle' ? 54 : 44;
+    const silhouette = weapon.visualProfile.silhouette;
+    const bodyColor = this.getHexColor(weapon.visualProfile.bodyHex);
+    const secondaryColor = this.getHexColor(weapon.visualProfile.secondaryHex);
+    const len =
+      silhouette === 'precision'
+        ? 56
+        : silhouette === 'elite' || silhouette === 'advanced'
+        ? 54
+        : silhouette === 'rapid'
+        ? 42
+        : 46;
     const kick = this.recoilOffset;
 
-    const drawBarrelTube = (lateral: number, width: number, color: number): void => {
-      const sx = originX + px * lateral - cos * kick;
-      const sy = originY + py * lateral - sin * kick;
-      const ex = sx + cos * len;
-      const ey = sy + sin * len;
+    const drawBarrelTube = (
+      lateral: number,
+      width: number,
+      color: number,
+      tubeLen = len,
+      startOffset = 0
+    ): void => {
+      const sx = originX + px * lateral + cos * (startOffset - kick);
+      const sy = originY + py * lateral + sin * (startOffset - kick);
+      const ex = sx + cos * tubeLen;
+      const ey = sy + sin * tubeLen;
       g.lineStyle(width + 4, 0x0f172a, 1);
-      g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.strokePath();
+      g.beginPath();
+      g.moveTo(sx, sy);
+      g.lineTo(ex, ey);
+      g.strokePath();
       g.lineStyle(width, color, 1);
-      g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.strokePath();
+      g.beginPath();
+      g.moveTo(sx, sy);
+      g.lineTo(ex, ey);
+      g.strokePath();
     };
 
-    if (weapon.alternatingBarrels) {
-      drawBarrelTube(-6, 6, 0xcbd5e1);
-      drawBarrelTube(6, 6, 0xcbd5e1);
-    } else if (weapon.weaponId === 'rapid-shooter') {
-      drawBarrelTube(0, 10, 0x94a3b8);
-      drawBarrelTube(0, 4, accent);
-    } else if (weapon.weaponId === 'elite-rifle') {
-      drawBarrelTube(0, 9, 0xfef08a);
-      drawBarrelTube(0, 3.5, 0x0f172a);
+    if (silhouette === 'double-barrel') {
+      drawBarrelTube(-6.5, 6.5, 0xd6d3d1);
+      drawBarrelTube(6.5, 6.5, 0xd6d3d1);
+      drawBarrelTube(0, 4, accent, 22, 8);
+    } else if (silhouette === 'rapid') {
+      drawBarrelTube(0, 12, 0x64748b, 36);
+      drawBarrelTube(0, 5, accent, 42);
+      drawBarrelTube(-6, 3, secondaryColor, 26, 6);
+      drawBarrelTube(6, 3, secondaryColor, 26, 6);
+    } else if (silhouette === 'precision') {
+      drawBarrelTube(0, 7, 0xe2e8f0, 56);
+      drawBarrelTube(0, 3, accent, 58);
+      drawBarrelTube(-7, 3, 0x38bdf8, 28, 12);
+      drawBarrelTube(7, 3, 0x38bdf8, 28, 12);
+    } else if (silhouette === 'advanced') {
+      drawBarrelTube(-8, 4.5, accent, 38, 10);
+      drawBarrelTube(8, 4.5, accent, 38, 10);
+      drawBarrelTube(0, 9, 0xddd6fe, 52);
+      drawBarrelTube(0, 3.5, 0x4c1d95, 50);
+    } else if (silhouette === 'elite') {
+      drawBarrelTube(-8.5, 4, 0xfef08a, 40, 8);
+      drawBarrelTube(8.5, 4, 0xfef08a, 40, 8);
+      drawBarrelTube(0, 10, 0xfacc15, 54);
+      drawBarrelTube(0, 4, 0x422006, 52);
     } else {
-      drawBarrelTube(0, 8, 0xe2e8f0);
+      drawBarrelTube(0, 8.5, 0xe2e8f0);
+      drawBarrelTube(0, 3.5, accent, 32, 6);
     }
 
     // 3. Visually stable gun carriage locked to bottom rail
-    g.fillStyle(0x1e293b, 1);
+    g.fillStyle(bodyColor, 1);
     g.fillRoundedRect(gunX - 36, gunY - 16, 72, 24, 8);
-    g.lineStyle(2.5, 0x94a3b8, 0.8);
+    g.lineStyle(2.5, secondaryColor, 0.78);
     g.strokeRoundedRect(gunX - 36, gunY - 16, 72, 24, 8);
 
     // Rail bogie rollers
@@ -741,8 +968,8 @@ export class BlinkFireShotScene extends Phaser.Scene {
     g.fillCircle(originX, originY, 18);
     g.lineStyle(3, accent, 1);
     g.strokeCircle(originX, originY, 16);
-    g.fillStyle(accent, 0.95);
-    g.fillCircle(originX, originY, 5);
+    g.fillStyle(secondaryColor, 0.95);
+    g.fillCircle(originX, originY, 5.5);
 
     // Reload progress arc right around the turret pivot
     if (this.engine.weapons.getIsReloading()) {

@@ -9,9 +9,10 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { getLevelDefinition } from '../../data/levels';
-import { MODES, MODE_MAP } from '../../data/modes';
+import { getChapterForLevel, MODES, MODE_MAP } from '../../data/modes';
 import { WEAPON_MAP } from '../../data/weapons';
 import { gameStore, type AppStateSnapshot } from '../../state/game-store';
+import { ModeBannerArtwork } from '../components/WeaponArtwork';
 
 interface MainMenuScreenProps {
   state: AppStateSnapshot;
@@ -21,6 +22,7 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
   const activeMode = MODE_MAP[state.selectedMode];
   const modeRec = state.save.modes[state.selectedMode];
   const nextLevelNum = modeRec.highestUnlockedLevel;
+  const activeChapter = getChapterForLevel(state.selectedMode, nextLevelNum);
   const levelDef = getLevelDefinition(state.selectedMode, nextLevelNum);
   const savedLevelBest = modeRec.completedLevels[nextLevelNum]?.bestScore ?? 0;
 
@@ -32,7 +34,7 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
 
   return (
     <div className="absolute inset-0 z-30 bg-slate-950/55 flex items-center justify-center p-2 sm:p-4 overflow-hidden">
-      <div className="w-full max-w-2xl bg-slate-900/94 border border-slate-700/85 rounded-xl p-3.5 sm:p-5 shadow-2xl flex flex-col gap-2.5 sm:gap-3.5 max-h-[95dvh] overflow-y-auto bfs-scroll">
+      <div className="w-full max-w-2xl bg-slate-900/95 border border-slate-700/85 rounded-xl p-3.5 sm:p-5 shadow-2xl flex flex-col gap-2.5 sm:gap-3.5 max-h-[95dvh] overflow-y-auto bfs-scroll">
         {/* Save Warning Banner (only shown if storage warning exists) */}
         {state.saveWarning && (
           <div
@@ -52,20 +54,21 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
           </div>
         )}
 
-        {/* Header: Brand Wordmark + Unboxed Score & Progress Line */}
+        {/* Header: Brand Wordmark + Score & Progress Line */}
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <div>
             <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-slate-50 leading-none">
               BlinkFireShot
             </h1>
             <p className="mt-1 text-xs text-slate-400">
-              {activeMode.displayName} · Level {nextLevelNum} · {activeWeapon.displayName}
+              {activeMode.displayName} · Ch {activeChapter.chapterNumber}: {activeChapter.displayName}{' '}
+              · {activeWeapon.displayName}
             </p>
           </div>
 
           <div className="flex items-center gap-2.5 font-mono tabular-nums text-xs text-slate-300">
             <span>
-              <span className="font-sans text-slate-400 mr-1">Total</span>
+              <span className="font-sans text-slate-400 mr-1">Score</span>
               <strong className="text-slate-50">
                 {state.save.lifetimeStats.totalScore.toLocaleString()}
               </strong>
@@ -81,55 +84,71 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
               ·
             </span>
             <span className="hidden sm:inline">
-              <span className="font-sans text-slate-400 mr-1">Best Acc</span>
-              <strong className="text-slate-50">
-                {state.save.lifetimeStats.bestAccuracy.toFixed(0)}%
-              </strong>
+              <span className="font-sans text-slate-400 mr-1">Arsenal</span>
+              <strong className="text-amber-300">{state.save.unlockedWeapons.length}/6</strong>
             </span>
           </div>
         </div>
 
-        {/* Live-Preview 5-Mode Selector Strip (Untruncated on Mobile & 5-Col on sm+) */}
-        <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-xs font-medium text-slate-400">Select Campaign Mode</span>
-            <span className="text-xs text-slate-400 font-mono tabular-nums">
-              {Object.keys(modeRec.completedLevels).length}/100 cleared
-            </span>
-          </div>
-          <div className="flex flex-wrap sm:grid sm:grid-cols-5 gap-1.5">
-            {MODES.map((mode) => {
-              const selected = mode.modeId === state.selectedMode;
-              return (
-                <button
-                  key={mode.modeId}
-                  type="button"
-                  onClick={() => gameStore.previewMode(mode.modeId)}
-                  className={`flex-1 min-w-[30%] sm:min-w-0 px-2.5 py-1.5 sm:py-2 rounded-lg text-center text-xs font-semibold transition-all cursor-pointer border whitespace-nowrap ${
-                    selected
-                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
-                      : 'bg-slate-950/65 text-slate-200 border-slate-800 hover:border-slate-600 hover:text-white'
-                  }`}
-                >
-                  {mode.displayName}
-                </button>
-              );
-            })}
-          </div>
+        {/* Two Primary World Cards Only (Animal Kingdom & Fruit & Veggie World) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {MODES.map((mode) => {
+            const selected = mode.modeId === state.selectedMode;
+            const rec = state.save.modes[mode.modeId];
+            const cleared = Object.keys(rec.completedLevels).length;
+            const currentChapter = getChapterForLevel(mode.modeId, rec.highestUnlockedLevel);
+
+            return (
+              <button
+                key={mode.modeId}
+                type="button"
+                onClick={() => gameStore.previewMode(mode.modeId)}
+                className={`group text-left rounded-xl overflow-hidden border transition-all cursor-pointer flex flex-col ${
+                  selected
+                    ? 'border-amber-400 ring-2 ring-amber-400/35 bg-slate-950/85'
+                    : 'border-slate-700/80 hover:border-slate-500 bg-slate-950/65'
+                }`}
+              >
+                <div className="relative h-20 sm:h-22 w-full overflow-hidden">
+                  <ModeBannerArtwork modeId={mode.modeId} className="w-full h-full" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent" />
+                  <div className="absolute bottom-2 left-3 right-3 flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-display text-base font-extrabold text-white leading-tight truncate">
+                        {mode.displayName}
+                      </p>
+                      <p className="text-[11px] text-slate-200/90 truncate">
+                        Ch {currentChapter.chapterNumber}: {currentChapter.displayName}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs font-bold tabular-nums text-amber-300 shrink-0">
+                      {cleared}/250
+                    </span>
+                  </div>
+                </div>
+                <div className="px-3 py-1.5 flex items-center justify-between text-[11px] text-slate-300">
+                  <span>5 Chapters · 50 Levels Each</span>
+                  <span className={selected ? 'text-amber-300 font-semibold' : 'text-slate-400'}>
+                    {selected ? 'Selected' : 'Select'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Compact Pre-Play Level Objective & Score Summary Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 py-2 px-3 rounded-lg bg-slate-950/65 border border-slate-800/90 text-xs">
           <div>
-            <span className="text-slate-400 block">Objective</span>
-            <span className="font-mono font-bold tabular-nums text-emerald-400">
-              Tag {levelDef.objectives.requiredHits}
+            <span className="text-slate-400 block">Stage</span>
+            <span className="font-mono font-bold tabular-nums text-amber-300">
+              Ch {levelDef.chapterNumber} · L{levelDef.chapterLevelNumber}/50
             </span>
           </div>
           <div>
-            <span className="text-slate-400 block">Limits</span>
-            <span className="font-mono font-semibold tabular-nums text-slate-100">
-              {levelDef.objectives.maxEscapes} Esc · {levelDef.objectives.timeLimitSec}s
+            <span className="text-slate-400 block">Objective</span>
+            <span className="font-mono font-bold tabular-nums text-emerald-400">
+              Tag {levelDef.objectives.requiredHits} · {levelDef.objectives.timeLimitSec}s
             </span>
           </div>
           <div>
@@ -140,13 +159,13 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
           </div>
           <div>
             <span className="text-slate-400 block">Level Best</span>
-            <span className="font-mono font-bold tabular-nums text-amber-300">
+            <span className="font-mono font-bold tabular-nums text-slate-100">
               {savedLevelBest > 0 ? savedLevelBest.toLocaleString() : '—'}
             </span>
           </div>
         </div>
 
-        {/* Primary Play CTA + Compact Rules Reminder (Single Horizontal Row on sm+) */}
+        {/* Primary Play CTA + Compact Rules Reminder */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <p className="text-[11px] sm:text-xs text-slate-400 leading-snug">
             Slide on bottom rail (<strong className="text-slate-200">A/D</strong> or pads), aim in
@@ -160,16 +179,17 @@ export function MainMenuScreen({ state }: MainMenuScreenProps) {
           >
             <Play className="w-4 h-4 fill-current" />
             <span>
-              Play {activeMode.displayName} · L{nextLevelNum}
+              {Object.keys(modeRec.completedLevels).length > 0 ? 'Continue' : 'Play'}{' '}
+              {activeMode.displayName} · L{nextLevelNum}
             </span>
           </button>
         </div>
 
-        {/* Clean Wrapping / Single-Row Compact Modal Navigation Strip (Zero Clipping) */}
+        {/* Clean Single-Row Modal Navigation Strip */}
         <div className="pt-2 border-t border-slate-800/90 flex flex-wrap items-center justify-center sm:justify-between gap-1">
           {[
-            { id: 'modes' as const, label: 'Modes', icon: SlidersHorizontal },
-            { id: 'levels' as const, label: 'Levels', icon: Layers },
+            { id: 'modes' as const, label: 'Worlds', icon: SlidersHorizontal },
+            { id: 'levels' as const, label: 'Chapters', icon: Layers },
             { id: 'weapons' as const, label: 'Weapons', icon: Crosshair },
             { id: 'statistics' as const, label: 'Scores', icon: BarChart3 },
             { id: 'achievements' as const, label: 'Awards', icon: Award },

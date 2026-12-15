@@ -1,61 +1,94 @@
-import { SCORING_CONFIG } from '../config/scoring-config';
 import type { AchievementDefinition } from '../config/types';
 
-export const ACHIEVEMENTS: AchievementDefinition[] = [
+export const SHARP_SHOOTER_ACCURACY_THRESHOLD = 85;
+export const SHARP_SHOOTER_LEVEL_GOAL = 25;
+
+export const MASTER_MARKSMAN_ACCURACY_THRESHOLD = 90;
+export const MASTER_MARKSMAN_LEVEL_GOAL = 100;
+
+export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
+  {
+    id: 'sharp-shooter',
+    title: 'Sharp Shooter',
+    description: 'Complete 25 unique levels with at least 85% individual shooting accuracy. Unlocks Advanced Blaster.',
+    goal: SHARP_SHOOTER_LEVEL_GOAL,
+    rewardWeaponId: 'advanced-blaster',
+    featured: true,
+    metricKey: 'qualifyingLevels85Count',
+  },
+  {
+    id: 'master-marksman',
+    title: 'Master Marksman',
+    description: 'Complete 100 unique levels with at least 90% individual shooting accuracy. Unlocks Elite Blaster.',
+    goal: MASTER_MARKSMAN_LEVEL_GOAL,
+    rewardWeaponId: 'elite-blaster',
+    featured: true,
+    metricKey: 'qualifyingLevels90Count',
+  },
   {
     id: 'first-target-hit',
-    title: 'First Target Hit',
-    description: 'Land your first successful individual projectile hit.',
+    title: 'First Tag',
+    description: 'Land your very first precision projectile hit on any target.',
     goal: 1,
     metricKey: 'totalHits',
   },
   {
-    id: 'precision-shooter',
-    title: 'Precision Shooter',
-    description: `Complete a level with at least ${SCORING_CONFIG.precisionShooterAccuracyThreshold}% individual shooting accuracy.`,
-    goal: SCORING_CONFIG.precisionShooterAccuracyThreshold,
+    id: 'sharpshooter-90',
+    title: 'Precision Ace',
+    description: 'Complete a level with at least 90% individual shooting accuracy.',
+    goal: 90,
     metricKey: 'bestAccuracy',
   },
   {
     id: 'perfect-round',
-    title: 'Perfect Round',
-    description: 'Complete a level with zero missed shots.',
+    title: 'Flawless Run',
+    description: 'Complete any level with zero missed shots and zero escaped targets.',
     goal: 1,
     metricKey: 'perfectRounds',
   },
   {
-    id: 'consecutive-hits',
-    title: 'Consecutive Hits',
-    description: `Reach a streak of ${SCORING_CONFIG.consecutiveHitsAchievementGoal} consecutive individual hits.`,
-    goal: SCORING_CONFIG.consecutiveHitsAchievementGoal,
+    id: 'combo-streak-10',
+    title: 'Hot Streak',
+    description: 'Reach a consecutive hit combo streak of 10 or more.',
+    goal: 10,
     metricKey: 'bestStreak',
   },
   {
-    id: 'grenade-specialist',
-    title: 'Grenade Specialist',
-    description: `Tag ${SCORING_CONFIG.grenadeSpecialistGoal} eligible targets using limited-radius grenades.`,
-    goal: SCORING_CONFIG.grenadeSpecialistGoal,
+    id: 'grenade-tactician',
+    title: 'Blast Tactician',
+    description: 'Affect 25 targets cumulatively using limited-radius grenades.',
+    goal: 25,
     metricKey: 'grenadeTargetsAffected',
   },
   {
-    id: 'mode-master',
-    title: 'Mode Master',
-    description: `Complete ${SCORING_CONFIG.modeMasterLevelsGoal} levels in any single game mode.`,
-    goal: SCORING_CONFIG.modeMasterLevelsGoal,
+    id: 'chapter-master',
+    title: 'Chapter Champion',
+    description: 'Complete 50 levels in a single game mode to clear a full chapter.',
+    goal: 50,
     metricKey: 'bestModeCompletedCount',
   },
   {
-    id: 'level-50',
-    title: 'Level 50 Veteran',
-    description: 'Complete Level 50 in any mode campaign.',
-    goal: 50,
-    metricKey: 'highestLevelCompleted',
-  },
-  {
-    id: 'level-100',
-    title: 'Level 100 Legend',
-    description: 'Complete the Level 100 challenge and earn the Elite Rifle milestone.',
+    id: 'century-victor',
+    title: 'Century Victor',
+    description: 'Reach and complete Level 100 in any mode.',
     goal: 100,
     metricKey: 'highestLevelCompleted',
   },
+  {
+    id: 'mode-master',
+    title: 'World Conqueror',
+    description: 'Complete all 250 levels across all 5 chapters in any mode.',
+    goal: 250,
+    metricKey: 'bestModeCompletedCount',
+  },
 ];
+
+export const ACHIEVEMENTS = ACHIEVEMENT_CATALOG;
+
+export const ACHIEVEMENT_MAP: Record<string, AchievementDefinition> = ACHIEVEMENT_CATALOG.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<string, AchievementDefinition>
+);

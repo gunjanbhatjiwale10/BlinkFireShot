@@ -1,6 +1,6 @@
 {
   "name": "BlinkFireShot",
-  "description": "Precision 2D HTML5 arcade shooting game with five themed modes, 100 levels per mode, five unlockable weapons, and limited-radius grenades.",
+  "description": "Precision 2D HTML5 arcade shooting game with two themed worlds — Animal Kingdom and Fruit & Veggie World — 500 levels across 10 chapters, six distinct weapons, and limited-radius grenades.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

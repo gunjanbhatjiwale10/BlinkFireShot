@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { gameStore } from './state/game-store';
 import { OverlayModal } from './ui/components/OverlayModal';
+import { UnlockNotificationOverlay } from './ui/components/UnlockNotificationOverlay';
 import { AchievementsScreen } from './ui/screens/AchievementsScreen';
 import { GameplayScreen } from './ui/screens/GameplayScreen';
 import { HowToPlayScreen } from './ui/screens/HowToPlayScreen';
@@ -52,6 +53,9 @@ export default function App() {
           {state.screen === 'help' && <HowToPlayScreen />}
         </OverlayModal>
       )}
+
+      {/* Celebratory Achievement Notification + Weapon Reveal Overlay */}
+      <UnlockNotificationOverlay state={state} />
     </div>
   );
 }

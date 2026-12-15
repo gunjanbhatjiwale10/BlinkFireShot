@@ -1,5 +1,6 @@
 import type { SaveDataV1 } from '../config/types';
 import { MODES } from '../data/modes';
+import { STARTING_WEAPON_IDS } from '../data/weapons';
 import type { PlatformDataProvider } from '../platform/crazygames-adapter';
 import { migrateSaveData } from './migrations';
 import { computeSaveChecksum, createFreshSaveData } from './save-schema';
@@ -116,7 +117,9 @@ function hasMeaningfulProgress(save: SaveDataV1): boolean {
   return (
     totalCleared > 0 ||
     save.highestGlobalLevelCompleted > 0 ||
-    save.unlockedWeapons.length > 1 ||
+    save.unlockedWeapons.length > STARTING_WEAPON_IDS.length ||
+    save.selectedWeapon !== 'basic-blaster' ||
+    save.qualifyingLevels85.length > 0 ||
     save.lifetimeStats.totalScore > 0 ||
     save.lifetimeStats.totalShotsFired > 0
   );
@@ -351,23 +354,39 @@ export class SaveManager {
       const parsedPlatform = this.tryParseAndMigrate(rawPlatformRecord);
       if (parsedPlatform) {
         // 3. VALID — Authoritative platform save exists. Never reconcile or overwrite with stale LocalStorage.
+        const wasLegacySchema = this.wasLegacySchemaRecord(rawPlatformRecord);
+        let upgradeWarning: string | undefined;
+        if (wasLegacySchema) {
+          const upgradedSerialized = JSON.stringify(parsedPlatform);
+          if (getUtf8ByteLength(upgradedSerialized) <= MAX_PLATFORM_DATA_BYTES) {
+            const upgradeWrite = await this.platformProvider.saveData(
+              PLATFORM_DATA_KEY,
+              upgradedSerialized
+            );
+            if (!upgradeWrite.confirmed) {
+              upgradeWarning =
+                'Your v1.0 save was migrated in memory, but persisting the upgraded format to CrazyGames Data Module failed. Your previous record remains safe.';
+            }
+          }
+        }
         this.lastKnownGood = parsedPlatform;
-        this.lastWarning = null;
+        this.lastWarning = upgradeWarning ?? null;
         this.lastPlatformSaveState = 'VALID';
-        this.lastSyncStatus = 'accepted-local-api';
+        this.lastSyncStatus = upgradeWarning ? 'save-failed' : 'accepted-local-api';
         this.lastStorageStatus = 'crazygames-local-api-accepted';
         return {
           data: parsedPlatform,
           mode: 'crazygames',
           platformSaveState: 'VALID',
-          syncStatus: 'accepted-local-api',
+          syncStatus: this.lastSyncStatus,
           source: 'platform',
           recoveredFromBackup: false,
-          migratedLegacySave: false,
+          migratedLegacySave: wasLegacySchema,
           corruptPlatformSaveDetected: false,
           storageAvailable: true,
           storageStatus: 'crazygames-local-api-accepted',
-          platformApiAccepted: true,
+          platformApiAccepted: !upgradeWarning,
+          warning: upgradeWarning,
         };
       }
 
@@ -728,6 +747,16 @@ export class SaveManager {
     if (primaryRaw) {
       const parsedPrimary = this.tryParseAndMigrate(primaryRaw);
       if (parsedPrimary) {
+        const wasLegacySchema = this.wasLegacySchemaRecord(primaryRaw);
+        if (wasLegacySchema) {
+          // Safely back up original pre-migration record before persisting upgraded v2 schema
+          try {
+            this.storage.setItem(BACKUP_SAVE_KEY, primaryRaw);
+            this.storage.setItem(PRIMARY_SAVE_KEY, JSON.stringify(parsedPrimary));
+          } catch {
+            // Non-fatal: migrated save still active in memory and original save untouched
+          }
+        }
         this.lastKnownGood = parsedPrimary;
         this.lastWarning = null;
         this.lastStorageStatus = 'standalone-local';
@@ -738,7 +767,7 @@ export class SaveManager {
           syncStatus: 'not-applicable',
           source: 'primary',
           recoveredFromBackup: false,
-          migratedLegacySave: false,
+          migratedLegacySave: wasLegacySchema,
           corruptPlatformSaveDetected: false,
           storageAvailable: true,
           storageStatus: 'standalone-local',
@@ -1117,14 +1146,24 @@ export class SaveManager {
   }
 
   private signSave(data: SaveDataV1): SaveDataV1 {
+    const { checksum: _ignored, ...rest } = data;
     const stampedBase: Omit<SaveDataV1, 'checksum'> = {
-      ...data,
+      ...rest,
       savedAt: new Date().toISOString(),
     };
     return {
       ...stampedBase,
       checksum: computeSaveChecksum(stampedBase),
     };
+  }
+
+  private wasLegacySchemaRecord(raw: string): boolean {
+    try {
+      const parsed = JSON.parse(raw) as { schemaVersion?: unknown };
+      return parsed?.schemaVersion !== 2;
+    } catch {
+      return false;
+    }
   }
 
   private tryParseAndMigrate(raw: string): SaveDataV1 | null {

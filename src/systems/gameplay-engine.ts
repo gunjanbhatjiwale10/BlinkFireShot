@@ -8,6 +8,7 @@ import type {
   WorldConfig,
 } from '../config/types';
 import { GRENADE_CONFIG } from '../data/grenades';
+import { STARTING_WEAPON_IDS } from '../data/weapons';
 import { AimController, type AimState } from './aim-controller';
 import { CollisionResolver } from './collision-resolver';
 import { GrenadeManager } from './grenade-manager';
@@ -71,8 +72,8 @@ export class GameplayEngine {
   private currentAimState: AimState;
 
   constructor(
-    unlockedWeapons: WeaponId[] = ['basic-rifle'],
-    selectedWeapon: WeaponId = 'basic-rifle',
+    unlockedWeapons: WeaponId[] = [...STARTING_WEAPON_IDS],
+    selectedWeapon: WeaponId = 'basic-blaster',
     world: WorldConfig = DEFAULT_WORLD_CONFIG,
     callbacks: GameplayEngineCallbacks = {}
   ) {
@@ -516,9 +517,12 @@ export class GameplayEngine {
 
     return {
       gameplayState: this.state,
-      modeId: lvl?.modeId ?? 'herbivores',
+      modeId: lvl?.modeId ?? 'animal-kingdom',
       levelNumber: lvl?.levelNumber ?? 1,
-      levelId: lvl?.levelId ?? 'herbivores-001',
+      levelId: lvl?.levelId ?? 'animal-kingdom-001',
+      chapterNumber: lvl?.chapterNumber ?? 1,
+      chapterName: lvl?.chapterName ?? 'Green Forest',
+      chapterLevelNumber: lvl?.chapterLevelNumber ?? 1,
       score: this.scoring.getCurrentScore(),
       combo: this.scoring.getCombo(),
       bestStreak: this.scoring.getBestStreak(),

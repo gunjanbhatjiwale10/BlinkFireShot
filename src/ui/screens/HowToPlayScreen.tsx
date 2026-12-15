@@ -28,12 +28,13 @@ export function HowToPlayScreen() {
 
           <section className="bg-slate-950/65 border border-slate-800 rounded-lg p-3.5">
             <h3 className="font-display text-sm font-bold text-amber-400">
-              02. One Input, One Projectile
+              02. One Input, One Projectile & Six Balanced Weapons
             </h3>
             <p className="mt-1 text-xs text-slate-300 leading-relaxed">
               Every normal shot emits <strong>exactly one projectile</strong> that registers at most
-              one target hit. Double Barrel alternates barrels and Rapid Shooter repeats on hold,
-              always as individual one-projectile events.
+              one target hit. Four starter weapons are available immediately in both worlds, and two
+              mastery blasters unlock via <strong>Sharp Shooter</strong> (25 unique levels at ≥85%
+              accuracy) and <strong>Master Marksman</strong> (100 unique levels at ≥90% accuracy).
             </p>
           </section>
 

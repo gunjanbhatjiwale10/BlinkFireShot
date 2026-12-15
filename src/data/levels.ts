@@ -1,160 +1,266 @@
 import {
   CONFIG_VERSION,
+  type LegacyModeId,
   type LevelDefinition,
   type LevelTargetGroup,
   type ModeId,
   type SpawnDirection,
+  type TargetDefinition,
 } from '../config/types';
-import { MODES } from './modes';
-import { getTargetsForMode } from './targets';
+import { getLegacySourcesForNewLevel, pad3 } from './level-migration-map';
+import { getChapterForLevel, MODE_IDS } from './modes';
+import { TARGETS_BY_LEGACY_CATEGORY, TARGETS_BY_MODE } from './targets';
 
-export interface DifficultyBandMeta {
-  band: number;
-  minLevel: number;
-  maxLevel: number;
-  label: string;
-  intent: string;
-}
-
-export const DIFFICULTY_BANDS: DifficultyBandMeta[] = [
-  { band: 1, minLevel: 1, maxLevel: 10, label: 'Fundamentals', intent: 'Teach movement, aiming, firing, reload, and basic target behaviour.' },
-  { band: 2, minLevel: 11, maxLevel: 25, label: 'Variety', intent: 'Introduce directional movement and controlled target variety.' },
-  { band: 3, minLevel: 26, maxLevel: 40, label: 'Velocity', intent: 'Increase speed and require better timing.' },
-  { band: 4, minLevel: 41, maxLevel: 50, label: 'Multi-Vector', intent: 'Introduce multiple approach directions including lower-arc entries.' },
-  { band: 5, minLevel: 51, maxLevel: 70, label: 'Density', intent: 'Increase density and trajectory complexity without creating unavoidable situations.' },
-  { band: 6, minLevel: 71, maxLevel: 85, label: 'Tactical', intent: 'Advanced combinations and ammunition/grenade resource management.' },
-  { band: 7, minLevel: 86, maxLevel: 99, label: 'Gauntlet', intent: 'High-pressure challenges with readable telegraphs.' },
-  { band: 8, minLevel: 100, maxLevel: 100, label: 'Mastery 100', intent: 'Final challenge and proposed Elite Rifle unlock milestone.' },
+const ALL_DIRECTIONS: SpawnDirection[] = [
+  'top',
+  'left',
+  'right',
+  'bottom',
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
 ];
 
-export function getDifficultyBand(levelNumber: number): DifficultyBandMeta {
-  const found = DIFFICULTY_BANDS.find(
-    (b) => levelNumber >= b.minLevel && levelNumber <= b.maxLevel
-  );
-  return found ?? DIFFICULTY_BANDS[0];
-}
+const UPPER_SIDE_DIRECTIONS: SpawnDirection[] = ['top', 'left', 'right', 'top-left', 'top-right'];
+const LOWER_DIRECTIONS: SpawnDirection[] = ['bottom', 'bottom-left', 'bottom-right'];
 
-function getDirectionsForBand(band: number, levelNumber: number): SpawnDirection[] {
-  switch (band) {
-    case 1:
-      return levelNumber <= 3
-        ? ['top', 'left', 'right']
-        : ['top', 'left', 'right', 'top-left', 'top-right'];
-    case 2:
-      return ['top', 'left', 'right', 'top-left', 'top-right'];
-    case 3:
-      return ['top', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
-    case 4:
-    case 5:
-    case 6:
-    case 7:
-    case 8:
-      return [
-        'top',
-        'left',
-        'right',
-        'top-left',
-        'top-right',
-        'bottom',
-        'bottom-left',
-        'bottom-right',
-      ];
-    default:
-      return ['top', 'left', 'right'];
-  }
+interface DifficultyBandSpec {
+  band: number;
+  label: string;
+  minLevel: number;
+  maxLevel: number;
+  maxConcurrent: number;
+  speedScale: number;
+  intervalBaseMs: number;
+  includeLowerEntries: boolean;
+  timeLimitSec?: number;
 }
 
 /**
- * Deterministic data generator producing all 100 configurable levels per mode (500 total)
- * without creating 500 bespoke scenes (Section 7.1 & Appendix B).
+ * 8-band progressive difficulty curve scaled cleanly across 1..250 per mode
+ * (preserving the original 1..100 pacing ratios and expanding into Finale chapters).
  */
-function buildLevelDefinition(modeId: ModeId, levelNumber: number): LevelDefinition {
-  const bandMeta = getDifficultyBand(levelNumber);
-  const modeTargets = getTargetsForMode(modeId);
-  const padded = String(levelNumber).padStart(3, '0');
-  const levelId = `${modeId}-${padded}`;
+const DIFFICULTY_BANDS_250: DifficultyBandSpec[] = [
+  {
+    band: 1,
+    label: 'Warmup & Onboarding',
+    minLevel: 1,
+    maxLevel: 15,
+    maxConcurrent: 3,
+    speedScale: 0.84,
+    intervalBaseMs: 1450,
+    includeLowerEntries: false,
+    timeLimitSec: 75,
+  },
+  {
+    band: 2,
+    label: 'Steady Pace',
+    minLevel: 16,
+    maxLevel: 40,
+    maxConcurrent: 4,
+    speedScale: 0.94,
+    intervalBaseMs: 1220,
+    includeLowerEntries: true,
+    timeLimitSec: 80,
+  },
+  {
+    band: 3,
+    label: '360° Expansion',
+    minLevel: 41,
+    maxLevel: 75,
+    maxConcurrent: 5,
+    speedScale: 1.04,
+    intervalBaseMs: 1060,
+    includeLowerEntries: true,
+    timeLimitSec: 82,
+  },
+  {
+    band: 4,
+    label: 'Tactical Waves',
+    minLevel: 76,
+    maxLevel: 115,
+    maxConcurrent: 6,
+    speedScale: 1.12,
+    intervalBaseMs: 950,
+    includeLowerEntries: true,
+    timeLimitSec: 85,
+  },
+  {
+    band: 5,
+    label: 'Mixed Pressure',
+    minLevel: 116,
+    maxLevel: 155,
+    maxConcurrent: 7,
+    speedScale: 1.2,
+    intervalBaseMs: 860,
+    includeLowerEntries: true,
+    timeLimitSec: 85,
+  },
+  {
+    band: 6,
+    label: 'High Tempo',
+    minLevel: 156,
+    maxLevel: 195,
+    maxConcurrent: 8,
+    speedScale: 1.28,
+    intervalBaseMs: 770,
+    includeLowerEntries: true,
+    timeLimitSec: 85,
+  },
+  {
+    band: 7,
+    label: 'Expert Gauntlet',
+    minLevel: 196,
+    maxLevel: 230,
+    maxConcurrent: 8,
+    speedScale: 1.26,
+    intervalBaseMs: 760,
+    includeLowerEntries: true,
+    timeLimitSec: 90,
+  },
+  {
+    band: 8,
+    label: 'Mastery Finale',
+    minLevel: 231,
+    maxLevel: 250,
+    maxConcurrent: 8,
+    speedScale: 1.32,
+    intervalBaseMs: 720,
+    includeLowerEntries: true,
+    timeLimitSec: 92,
+  },
+];
 
-  // Determine how many distinct target types appear in this level
-  const poolLimit = Math.min(
-    modeTargets.length,
-    bandMeta.band === 1
-      ? Math.min(2 + Math.floor((levelNumber - 1) / 3), modeTargets.length)
-      : bandMeta.band === 2
-      ? Math.min(4, modeTargets.length)
-      : modeTargets.length
+function getBandForLevel(levelNumber: number): DifficultyBandSpec {
+  return (
+    DIFFICULTY_BANDS_250.find((b) => levelNumber >= b.minLevel && levelNumber <= b.maxLevel) ??
+    DIFFICULTY_BANDS_250[DIFFICULTY_BANDS_250.length - 1]
+  );
+}
+
+/** Deterministic pseudo-random helper so all 500 levels are 100% reproducible across sessions */
+function seededHash(modeIndex: number, levelNumber: number, salt: number): number {
+  let x = (modeIndex + 1) * 73856093 ^ levelNumber * 19349663 ^ salt * 83492791;
+  x = ((x >>> 16) ^ x) * 0x45d9f3b;
+  x = ((x >>> 16) ^ x) * 0x45d9f3b;
+  x = (x >>> 16) ^ x;
+  return (x >>> 0) / 4294967295;
+}
+
+/**
+ * Resolves the curated target pool for each level from its consolidated legacy category sources,
+ * preserving the thematic biome identity of each chapter and blending paired Finale waves.
+ */
+function resolveTargetPool(modeId: ModeId, levelNumber: number, legacyCategories: LegacyModeId[]): TargetDefinition[] {
+  if (legacyCategories.length > 0) {
+    const uniqueCats = Array.from(new Set(legacyCategories));
+    const pooled = uniqueCats.flatMap((cat) => TARGETS_BY_LEGACY_CATEGORY[cat]);
+    if (pooled.length > 0) {
+      return pooled;
+    }
+  }
+  // Fantasy Garden Finale (fruit-veggie-world 201..250) mixes all 16 Fruit & Veggie targets
+  return TARGETS_BY_MODE[modeId];
+}
+
+function buildLevel(modeId: ModeId, modeIndex: number, levelNumber: number): LevelDefinition {
+  const levelId = `${modeId}-${pad3(levelNumber)}`;
+  const chapter = getChapterForLevel(modeId, levelNumber);
+  const chapterLevelNumber = ((levelNumber - 1) % 50) + 1;
+  const legacySources = getLegacySourcesForNewLevel(levelId);
+  const legacySourceIds = legacySources.map((s) => s.legacyLevelId);
+  const legacyCategories = legacySources.map((s) => s.legacyModeId);
+
+  const band = getBandForLevel(levelNumber);
+  const pool = resolveTargetPool(modeId, levelNumber, legacyCategories);
+
+  // Subtle chapter-rhythm pacing so the start of each chapter feels welcoming yet builds to its L50 boss wave
+  const chapterRamp = (chapterLevelNumber - 1) / 49; // 0..1 within chapter
+  const modePaceOffset = modeId === 'animal-kingdom' ? 0.03 : 0.0;
+  const speedMultiplier = Number(
+    (band.speedScale + modePaceOffset + chapterRamp * 0.06).toFixed(2)
   );
 
-  // Rotate starting slice slightly per level for variety while keeping level 1 friendly
-  const activePool = modeTargets.slice(0, poolLimit);
-  const directions = getDirectionsForBand(bandMeta.band, levelNumber);
+  // Total targets required to complete scales smoothly from 6 (L1) to ~24 (L250)
+  const requiredHits = Math.min(24, Math.max(6, Math.round(6 + (levelNumber - 1) * 0.072)));
+  const extraBuffer = Math.max(3, Math.ceil(requiredHits * 0.35));
+  const totalSpawnCount = requiredHits + extraBuffer;
 
-  // Total targets spawned in level scales smoothly from 10 (L1) to 46 (L100)
-  const totalSpawnCount = Math.min(48, 10 + Math.floor(levelNumber * 0.36));
-  // Required destroyed targets scales smoothly and always remains comfortably <= totalSpawnCount
-  const requiredRatio = bandMeta.band <= 2 ? 0.65 : bandMeta.band <= 5 ? 0.72 : 0.78;
-  const requiredHits = Math.max(6, Math.min(totalSpawnCount - 2, Math.round(totalSpawnCount * requiredRatio)));
-
-  // Max escapes allows fair margin while rising in pressure at higher bands
-  const maxEscapes = Math.max(
-    3,
-    Math.min(10, Math.max(totalSpawnCount - requiredHits, bandMeta.band <= 2 ? 5 : bandMeta.band <= 5 ? 4 : 3))
+  // Choose 2 to 4 target archetypes depending on level & chapter progression
+  const groupCount = Math.min(
+    pool.length,
+    levelNumber <= 12 ? 2 : levelNumber <= 80 ? 3 : 4
   );
 
-  // Concurrency respects device performance and player response limits (cap at 8)
-  const maxConcurrentTargets = Math.min(
-    8,
-    2 + Math.floor((bandMeta.band - 1) * 0.85) + (levelNumber >= 5 ? 1 : 0)
-  );
+  const chosenTargets: TargetDefinition[] = [];
+  for (let i = 0; i < groupCount; i++) {
+    const pickIdx = Math.floor(seededHash(modeIndex, levelNumber, i + 7) * pool.length);
+    let candidate = pool[pickIdx];
+    let guard = 0;
+    while (chosenTargets.includes(candidate) && guard < pool.length) {
+      candidate = pool[(pickIdx + guard + 1) % pool.length];
+      guard++;
+    }
+    chosenTargets.push(candidate);
+  }
 
-  // Spawn interval & speed multiplier scale cleanly without unfair spikes
-  const baseIntervalMs = Math.max(580, 1750 - levelNumber * 11.5);
-  const speedMultiplier = Number((0.86 + levelNumber * 0.0068).toFixed(3));
-
-  // Distribute totalSpawnCount across 1..3 target groups deterministically
-  const groupCount = Math.min(activePool.length, bandMeta.band <= 1 ? 2 : 3);
   const targetGroups: LevelTargetGroup[] = [];
   let remaining = totalSpawnCount;
-  let estimatedTotalHp = 0;
+  let totalHpPool = 0;
 
-  for (let g = 0; g < groupCount; g++) {
-    const targetIndex = (levelNumber - 1 + g) % activePool.length;
-    const target = activePool[targetIndex];
+  for (let i = 0; i < chosenTargets.length; i++) {
+    const target = chosenTargets[i];
     const count =
-      g === groupCount - 1
-        ? remaining
-        : Math.max(2, Math.floor(totalSpawnCount / groupCount));
-    remaining -= count;
-    estimatedTotalHp += count * target.hitPoints;
+      i === chosenTargets.length - 1
+        ? Math.max(1, remaining)
+        : Math.max(1, Math.round(totalSpawnCount / chosenTargets.length));
+    remaining = Math.max(0, remaining - count);
+    totalHpPool += count * target.hitPoints;
+
+    let directions: SpawnDirection[];
+    if (!band.includeLowerEntries) {
+      directions = UPPER_SIDE_DIRECTIONS;
+    } else if (i === chosenTargets.length - 1 && levelNumber >= 16) {
+      directions = [...UPPER_SIDE_DIRECTIONS, ...LOWER_DIRECTIONS];
+    } else {
+      directions = ALL_DIRECTIONS;
+    }
+
+    const jitter = Math.round((seededHash(modeIndex, levelNumber, i + 31) - 0.5) * 140);
+    const intervalMs = Math.max(460, band.intervalBaseMs + jitter);
 
     targetGroups.push({
       targetId: target.targetId,
       count,
       directions,
-      intervalMs: Math.round(baseIntervalMs + g * 180),
+      intervalMs,
       speedMultiplier,
     });
   }
 
-  // Generous yet meaningful ammo budget: always enough to finish even with missed shots
-  const ammoTotal = Math.max(28, Math.ceil(estimatedTotalHp * 1.9 + 14));
+  // Fair ammo allocation: at least 2.2x total HP pool + 14 buffer rounds
+  const ammoTotal = Math.max(24, Math.ceil(totalHpPool * 2.25) + 14);
+  const startingGrenades = levelNumber === 1 ? 2 : levelNumber % 5 === 0 ? 3 : 2;
+  const maxEscapes = Math.max(5, Math.min(8, 8 - Math.floor((band.band - 1) / 2)));
 
-  // Starting grenades scale cleanly within [1, 3]
-  const startingGrenades = levelNumber === 1 ? 2 : bandMeta.band >= 5 ? 3 : 2;
-
-  // Time limit scales generously with spawn duration + buffer
-  const estimatedRunSec = Math.ceil((totalSpawnCount * baseIntervalMs) / 1000 / Math.max(1.2, maxConcurrentTargets * 0.45));
-  const timeLimitSec = Math.max(45, Math.min(135, estimatedRunSec + 28));
-
-  const completionBonus = 150 + levelNumber * 12;
-  const grenadeReward = levelNumber % 5 === 0 || levelNumber === 100 ? 1 : 0;
+  const provenanceNote =
+    legacySourceIds.length > 0
+      ? `Migrated from ${legacySourceIds.join(' + ')}`
+      : `v1.1 Fantasy Garden Finale expansion`;
 
   return {
     levelId,
     modeId,
     levelNumber,
-    difficultyBand: bandMeta.band,
-    difficultyLabel: bandMeta.label,
-    maxConcurrentTargets,
+    chapterNumber: chapter.chapterNumber,
+    chapterId: chapter.chapterId,
+    chapterName: chapter.displayName,
+    chapterLevelNumber,
+    legacySourceIds,
+    difficultyBand: band.band,
+    difficultyLabel: band.label,
+    maxConcurrentTargets: band.maxConcurrent,
     targetGroups,
     playerResources: {
       ammoTotal,
@@ -162,37 +268,47 @@ function buildLevelDefinition(modeId: ModeId, levelNumber: number): LevelDefinit
     },
     objectives: {
       requiredHits,
+      targetScore: requiredHits * 45 + levelNumber * 12,
+      timeLimitSec: band.timeLimitSec,
       maxEscapes,
-      timeLimitSec,
     },
     rewards: {
-      completionBonus,
-      grenadeReward,
+      completionBonus: 150 + levelNumber * 12,
+      grenadeReward: levelNumber % 4 === 0 ? 1 : 0,
     },
     balanceMetadata: {
       version: CONFIG_VERSION,
-      notes: bandMeta.intent,
+      notes: `${chapter.displayName} L${chapterLevelNumber}/50 (${band.label}) — ${provenanceNote}`,
       testStatus: 'pending-playtest',
     },
     configurationVersion: CONFIG_VERSION,
   };
 }
 
-export const LEVELS_BY_MODE: Record<ModeId, LevelDefinition[]> = MODES.reduce(
-  (acc, mode) => {
-    const list: LevelDefinition[] = [];
-    for (let lvl = 1; lvl <= 100; lvl++) {
-      list.push(buildLevelDefinition(mode.modeId, lvl));
+/** Complete 500-level data repository (250 per mode × 2 modes = 500 levels across 10 chapters). */
+export const LEVELS_BY_MODE: Record<ModeId, LevelDefinition[]> = MODE_IDS.reduce(
+  (acc, modeId, modeIdx) => {
+    const modeLevels: LevelDefinition[] = [];
+    for (let lvl = 1; lvl <= 250; lvl++) {
+      modeLevels.push(buildLevel(modeId, modeIdx, lvl));
     }
-    acc[mode.modeId] = list;
+    acc[modeId] = modeLevels;
     return acc;
   },
   {} as Record<ModeId, LevelDefinition[]>
 );
 
-export const ALL_LEVELS: LevelDefinition[] = MODES.flatMap((m) => LEVELS_BY_MODE[m.modeId]);
+export const ALL_LEVELS: LevelDefinition[] = MODE_IDS.flatMap((m) => LEVELS_BY_MODE[m]);
 
 export function getLevelDefinition(modeId: ModeId, levelNumber: number): LevelDefinition {
-  const clamped = Math.max(1, Math.min(100, Math.floor(levelNumber)));
-  return LEVELS_BY_MODE[modeId][clamped - 1];
+  const safeNum = Math.max(1, Math.min(250, Math.floor(levelNumber)));
+  return LEVELS_BY_MODE[modeId][safeNum - 1];
+}
+
+export function getChapterLevels(
+  modeId: ModeId,
+  chapterNumber: 1 | 2 | 3 | 4 | 5
+): LevelDefinition[] {
+  const startIdx = (chapterNumber - 1) * 50;
+  return LEVELS_BY_MODE[modeId].slice(startIdx, startIdx + 50);
 }

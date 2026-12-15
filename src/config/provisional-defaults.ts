@@ -16,13 +16,14 @@ export const PROVISIONAL_DEFAULTS = {
     graceDistancePx: 140,
   },
 
-  /** Weapon unlock level thresholds (proposed) */
+  /** Weapon unlock thresholds (4 starters available at Level 1; 2 unlocked via accuracy achievements) */
   weaponUnlockLevels: {
-    'basic-rifle': 1,
-    'double-barrel': 10,
-    'rapid-shooter': 25,
-    'advanced-shooter': 50,
-    'elite-rifle': 100,
+    'basic-blaster': 1,
+    'double-barrel': 1,
+    'rapid-shooter': 1,
+    'precision-blaster': 1,
+    'advanced-blaster': 0,
+    'elite-blaster': 0,
   } as Record<WeaponId, number>,
 
   /** Shared global player level across mode campaigns (proposed) */

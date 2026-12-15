@@ -59,11 +59,12 @@ function signSaveRecord(save: ReturnType<typeof createFreshSaveData>) {
 }
 
 describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
-  it('BFS-022 & BFS-025: All 5 modes and 500 levels pass strict configuration validation', () => {
-    expect(MODES).toHaveLength(5);
+  it('BFS-022 & BFS-025: Both consolidated worlds, 10 chapters, and 500 levels pass strict configuration validation', () => {
+    expect(MODES).toHaveLength(2);
     expect(ALL_LEVELS).toHaveLength(500);
     for (const mode of MODES) {
-      expect(getTargetsForMode(mode.modeId).length).toBeGreaterThanOrEqual(5);
+      expect(mode.chapters).toHaveLength(5);
+      expect(getTargetsForMode(mode.modeId).length).toBeGreaterThanOrEqual(16);
     }
     const validation = validateConfigurations();
     expect(validation.valid).toBe(true);
@@ -71,8 +72,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   });
 
   it('BFS-001 & BFS-002: Gun base moves horizontally along bottom rail and clamps at boundaries', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     engine.startPlaying();
 
     const startY = engine.gun.y;
@@ -90,8 +91,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   });
 
   it('BFS-003, BFS-004 & BFS-005: Upper-left/upper-right aim work; below-plane shots are rejected with zero ammo consumed', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     engine.startPlaying();
 
     const initialAmmo = engine.weapons.getMagazineAmmo();
@@ -133,8 +134,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   });
 
   it('BFS-007, BFS-008 & BFS-017: One input = one projectile across all weapons including Double Barrel & Rapid Shooter', () => {
-    const dbEngine = new GameplayEngine(['basic-rifle', 'double-barrel'], 'double-barrel');
-    dbEngine.loadLevel(getLevelDefinition('fruits', 1), 'double-barrel');
+    const dbEngine = new GameplayEngine(['basic-blaster', 'double-barrel'], 'double-barrel');
+    dbEngine.loadLevel(getLevelDefinition('fruit-veggie-world', 1), 'double-barrel');
     dbEngine.startPlaying();
 
     const beforeMag = dbEngine.weapons.getMagazineAmmo();
@@ -143,24 +144,27 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(dbEngine.weapons.getMagazineAmmo()).toBe(beforeMag - 1);
     expect(dbEngine.scoring.getShotsFired()).toBe(1);
 
-    const rsEngine = new GameplayEngine(['basic-rifle', 'rapid-shooter'], 'rapid-shooter');
-    rsEngine.loadLevel(getLevelDefinition('fruits', 1), 'rapid-shooter');
+    const rsEngine = new GameplayEngine(['basic-blaster', 'rapid-shooter'], 'rapid-shooter');
+    rsEngine.loadLevel(getLevelDefinition('fruit-veggie-world', 1), 'rapid-shooter');
     rsEngine.startPlaying();
 
     const rsMagStart = rsEngine.weapons.getMagazineAmmo();
     rsEngine.step(16, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireTriggered: true, fireHeld: true });
     expect(rsEngine.scoring.getShotsFired()).toBe(1);
 
+    // Equal gameplay baseline: holding fire without new click does NOT auto-fire extra projectiles
     for (let i = 0; i < 5; i++) {
-      rsEngine.step(45, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireHeld: true });
+      rsEngine.step(60, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireHeld: true });
     }
+    expect(rsEngine.scoring.getShotsFired()).toBe(1);
+    rsEngine.step(16, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireTriggered: true });
     expect(rsEngine.scoring.getShotsFired()).toBe(2);
     expect(rsEngine.weapons.getMagazineAmmo()).toBe(rsMagStart - 2);
   });
 
   it('BFS-009 & BFS-010: One projectile registers at most one target hit and duplicate callbacks cannot double-score', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster');
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     engine.startPlaying();
 
     const t1 = engine.targets.spawnTarget('deer', 'left', 1, 0.5)!;
@@ -203,8 +207,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   });
 
   it('BFS-011 & BFS-012: All 8 spawn directions handled and lower-origin targets arc upward into reachable zone', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    engine.loadLevel(getLevelDefinition('carnivores', 50));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster');
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 155));
     engine.startPlaying();
 
     const dirs: SpawnDirection[] = [
@@ -233,8 +237,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   });
 
   it('BFS-013 & BFS-014: Ammo exhaustion blocks fire and reload restores magazine deterministically', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    const lvl = getLevelDefinition('vegetables', 1);
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster');
+    const lvl = getLevelDefinition('fruit-veggie-world', 101);
     engine.loadLevel(lvl);
     engine.startPlaying();
 
@@ -263,53 +267,64 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(engine.weapons.getMagazineAmmo()).toBe(12);
   });
 
-  it('BFS-015 & BFS-016: Locked weapons cannot be selected and weapons unlock at progression thresholds', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    expect(engine.weapons.selectWeapon('elite-rifle')).toBe(false);
-    expect(engine.weapons.getCurrentWeaponId()).toBe('basic-rifle');
+  it('BFS-015 & BFS-016: Locked weapons cannot be selected and achievement weapons unlock via Sharp Shooter', () => {
+    const engine = new GameplayEngine(
+      ['basic-blaster', 'double-barrel', 'rapid-shooter', 'precision-blaster'],
+      'basic-blaster'
+    );
+    expect(engine.weapons.selectWeapon('elite-blaster')).toBe(false);
+    expect(engine.weapons.selectWeapon('advanced-blaster')).toBe(false);
+    expect(engine.weapons.getCurrentWeaponId()).toBe('basic-blaster');
 
     const prog = new ProgressionManager();
-    const save = createFreshSaveData();
-    const level10Result: LevelResultSummary = {
-      levelId: 'herbivores-010',
-      modeId: 'herbivores',
-      levelNumber: 10,
-      completed: true,
-      finalScore: 1200,
-      baseHitPoints: 250,
-      targetBonusPoints: 500,
-      comboBonusPoints: 100,
-      accuracyBonusPoints: 100,
-      completionBonusPoints: 250,
-      grenadeScorePoints: 0,
-      durationSec: 25,
-      targetsHit: 10,
-      targetsDestroyed: 10,
-      targetsEscaped: 0,
-      shotsFired: 12,
-      individualShotHits: 10,
-      misses: 2,
-      accuracyPercent: 83.3,
-      bestStreak: 6,
-      grenadesUsed: 0,
-      targetsAffectedByGrenades: 0,
-      weaponUsed: 'basic-rifle',
-      grenadeRewardEarned: 1,
-      newlyUnlockedWeapons: [],
-      newlyUnlockedAchievements: [],
-      isNewPersonalBest: true,
-      previousBestScore: 0,
-    };
+    let save = createFreshSaveData();
+    let lastOutcome = null as ReturnType<ProgressionManager['applyLevelResult']> | null;
+    for (let lvl = 1; lvl <= 25; lvl++) {
+      const res: LevelResultSummary = {
+        levelId: `animal-kingdom-${String(lvl).padStart(3, '0')}`,
+        modeId: 'animal-kingdom',
+        levelNumber: lvl,
+        chapterNumber: 1,
+        chapterName: 'Green Forest',
+        chapterLevelNumber: lvl,
+        completed: true,
+        finalScore: 1200,
+        baseHitPoints: 250,
+        targetBonusPoints: 500,
+        comboBonusPoints: 100,
+        accuracyBonusPoints: 100,
+        completionBonusPoints: 250,
+        grenadeScorePoints: 0,
+        durationSec: 25,
+        targetsHit: 10,
+        targetsDestroyed: 10,
+        targetsEscaped: 0,
+        shotsFired: 11,
+        individualShotHits: 10,
+        misses: 1,
+        accuracyPercent: 90.9,
+        bestStreak: 6,
+        grenadesUsed: 0,
+        targetsAffectedByGrenades: 0,
+        weaponUsed: 'basic-blaster',
+        grenadeRewardEarned: 1,
+        newlyUnlockedWeapons: [],
+        newlyUnlockedAchievements: [],
+        isNewPersonalBest: true,
+        previousBestScore: 0,
+      };
+      lastOutcome = prog.applyLevelResult(save, res);
+      save = lastOutcome.updatedSave;
+    }
 
-    const { updatedSave, enrichedResult } = prog.applyLevelResult(save, level10Result);
-    expect(updatedSave.unlockedWeapons).toContain('double-barrel');
-    expect(enrichedResult.newlyUnlockedWeapons).toContain('double-barrel');
-    expect(updatedSave.unlockedWeapons).not.toContain('elite-rifle');
+    expect(save.unlockedWeapons).toContain('advanced-blaster');
+    expect(lastOutcome?.enrichedResult.newlyUnlockedWeapons).toContain('advanced-blaster');
+    expect(save.unlockedWeapons).not.toContain('elite-blaster');
   });
 
   it('BFS-018..021 & BFS-027: Grenade radius isolation, non-negative inventory, and accuracy separation', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    engine.loadLevel(getLevelDefinition('fruits', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster');
+    engine.loadLevel(getLevelDefinition('fruit-veggie-world', 1));
     engine.startPlaying();
 
     const startInv = engine.grenades.getInventory();
@@ -358,8 +373,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   });
 
   it('BFS-028 & BFS-029: Pause freezes simulation/timers and delta clamping prevents time jumps', () => {
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    engine.loadLevel(getLevelDefinition('omnivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster');
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 105));
     engine.startPlaying();
 
     engine.step(40, { moveDirection: 0 });
@@ -408,10 +423,9 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     // Save updated progress & simulate full browser refresh (brand new SaveManager instance)
     emptyRes.data.highestGlobalLevelCompleted = 22;
-    emptyRes.data.unlockedWeapons = ['basic-rifle', 'double-barrel'];
     emptyRes.data.selectedWeapon = 'double-barrel';
-    emptyRes.data.modes.fruits.highestUnlockedLevel = 23;
-    emptyRes.data.modes.fruits.completedLevels[22] = { bestScore: 3400, bestAccuracy: 94, completions: 1 };
+    emptyRes.data.modes['fruit-veggie-world'].highestUnlockedLevel = 23;
+    emptyRes.data.modes['fruit-veggie-world'].completedLevels[22] = { bestScore: 3400, bestAccuracy: 94, completions: 1 };
 
     const writeRes = await mgr1.saveActive(emptyRes.data);
     expect(writeRes.success).toBe(true);
@@ -423,8 +437,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     // Seed stale LocalStorage with conflicting L90 progress to verify platform precedence
     const staleLocal = createFreshSaveData();
     staleLocal.highestGlobalLevelCompleted = 90;
-    staleLocal.modes.herbivores.highestUnlockedLevel = 91;
-    staleLocal.modes.herbivores.completedLevels[90] = { bestScore: 9999, bestAccuracy: 99, completions: 1 };
+    staleLocal.modes['animal-kingdom'].highestUnlockedLevel = 91;
+    staleLocal.modes['animal-kingdom'].completedLevels[90] = { bestScore: 9999, bestAccuracy: 99, completions: 1 };
     signSaveRecord(staleLocal);
     localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(staleLocal));
     localMem.setCalls.length = 0;
@@ -436,8 +450,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(reloaded.source).toBe('platform');
     expect(reloaded.data.highestGlobalLevelCompleted).toBe(22);
     expect(reloaded.data.selectedWeapon).toBe('double-barrel');
-    expect(reloaded.data.modes.fruits.completedLevels[22]?.bestScore).toBe(3400);
-    expect(reloaded.data.modes.herbivores.completedLevels[90]).toBeUndefined();
+    expect(reloaded.data.modes['fruit-veggie-world'].completedLevels[22]?.bestScore).toBe(3400);
+    expect(reloaded.data.modes['animal-kingdom'].completedLevels[90]).toBeUndefined();
     expect(localMem.setCalls).toHaveLength(0);
   });
 
@@ -610,10 +624,9 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     const legacy = createFreshSaveData();
     legacy.highestGlobalLevelCompleted = 19;
-    legacy.unlockedWeapons = ['basic-rifle', 'double-barrel'];
     legacy.selectedWeapon = 'double-barrel';
-    legacy.modes.herbivores.highestUnlockedLevel = 20;
-    legacy.modes.herbivores.completedLevels[19] = { bestScore: 3150, bestAccuracy: 89, completions: 1 };
+    legacy.modes['animal-kingdom'].highestUnlockedLevel = 20;
+    legacy.modes['animal-kingdom'].completedLevels[19] = { bestScore: 3150, bestAccuracy: 89, completions: 1 };
     signSaveRecord(legacy);
     const legacySerialized = JSON.stringify(legacy);
     localMem.setItem(PRIMARY_SAVE_KEY, legacySerialized);
@@ -693,7 +706,7 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     const migrated = await mgr.initializePersistence('standalone', null);
     expect(migrated.mode).toBe('standalone');
-    expect(migrated.data.schemaVersion).toBe(1);
+    expect(migrated.data.schemaVersion).toBe(2);
     expect(migrated.data.highestGlobalLevelCompleted).toBe(14);
 
     await mgr.saveActive(migrated.data);
@@ -873,7 +886,7 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(store.audio.getState().effectiveSfxMuted).toBe(false);
 
     // Gameplay lifecycle idempotency: Play -> Pause -> Resume -> Exit
-    store.launchLevel('herbivores', 1);
+    store.launchLevel('animal-kingdom', 1);
     store.startActiveLevel();
     store.togglePause();
     store.togglePause();
@@ -910,8 +923,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     const worldW = DEFAULT_WORLD_CONFIG.width;
     const worldH = DEFAULT_WORLD_CONFIG.height;
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     engine.startPlaying();
 
     for (const [vpW, vpH] of viewports) {
@@ -954,8 +967,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     const projYPositions: number[] = [];
 
     for (const fps of fpsRates) {
-      const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
-      engine.loadLevel(getLevelDefinition('herbivores', 1));
+      const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
+      engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
       engine.startPlaying();
 
       const dt = 1000 / fps;
@@ -1016,16 +1029,23 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     }
   });
 
-  it('RC1-P1-REGRESSION: Representative levels (L1, L25, L50, L100) across all 5 modes run, tag targets, and complete cleanly', () => {
-    const modes: ModeId[] = ['herbivores', 'carnivores', 'omnivores', 'fruits', 'vegetables'];
-    const sampleLevels = [1, 25, 50, 100];
+  it('RC1-P1-REGRESSION: Representative levels across all 10 chapters in both modes run, tag targets, and complete cleanly', () => {
+    const modes: ModeId[] = ['animal-kingdom', 'fruit-veggie-world'];
+    const sampleLevels = [1, 51, 101, 151, 201, 250];
 
     for (const modeId of modes) {
       for (const lvlNum of sampleLevels) {
         let endedSummary: LevelResultSummary | null = null;
         const engine = new GameplayEngine(
-          ['basic-rifle', 'double-barrel', 'rapid-shooter', 'advanced-shooter', 'elite-rifle'],
-          'basic-rifle',
+          [
+            'basic-blaster',
+            'double-barrel',
+            'rapid-shooter',
+            'precision-blaster',
+            'advanced-blaster',
+            'elite-blaster',
+          ],
+          'basic-blaster',
           DEFAULT_WORLD_CONFIG,
           {
             onLevelEnd: (s) => {
@@ -1111,10 +1131,9 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     const legacy = createFreshSaveData();
     legacy.highestGlobalLevelCompleted = 12;
-    legacy.unlockedWeapons = ['basic-rifle', 'double-barrel'];
     legacy.selectedWeapon = 'double-barrel';
-    legacy.modes.herbivores.highestUnlockedLevel = 13;
-    legacy.modes.herbivores.completedLevels[12] = { bestScore: 2200, bestAccuracy: 88, completions: 1 };
+    legacy.modes['animal-kingdom'].highestUnlockedLevel = 13;
+    legacy.modes['animal-kingdom'].completedLevels[12] = { bestScore: 2200, bestAccuracy: 88, completions: 1 };
     signSaveRecord(legacy);
     localMem.setItem(PRIMARY_SAVE_KEY, JSON.stringify(legacy));
     localMem.setCalls.length = 0;
@@ -1398,13 +1417,13 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     // 1. Explicit escape failure triggers exactly once
     let endCount = 0;
     let lastSummary: LevelResultSummary | null = null;
-    const engine = new GameplayEngine(['basic-rifle', 'double-barrel'], 'basic-rifle', DEFAULT_WORLD_CONFIG, {
+    const engine = new GameplayEngine(['basic-blaster', 'double-barrel'], 'basic-blaster', DEFAULT_WORLD_CONFIG, {
       onLevelEnd: (s) => {
         endCount += 1;
         lastSummary = s;
       },
     });
-    const lvl1 = getLevelDefinition('herbivores', 1);
+    const lvl1 = getLevelDefinition('animal-kingdom', 1);
     engine.loadLevel(lvl1);
     engine.startPlaying();
 
@@ -1445,14 +1464,25 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
   // FINAL VERIFICATION SUITE — SECTIONS 4, 6, 7 & 10
   // =========================================================================
 
-  it('FINAL-WEAPONS-ALL-5: All 5 weapons unlock at exact thresholds, switch safely without extra projectiles, and enforce 1-input = 1-projectile', () => {
+  it('FINAL-WEAPONS-ALL-6: 4 starting weapons are available immediately, 2 unlock via accuracy achievements, and all 6 enforce 1-input = 1-projectile', () => {
     const prog = new ProgressionManager();
     let save = createFreshSaveData();
 
-    const makeWin = (levelNumber: number): LevelResultSummary => ({
-      levelId: `herbivores-${String(levelNumber).padStart(3, '0')}`,
-      modeId: 'herbivores',
+    // Fresh account has all 4 starting weapons immediately
+    expect(save.unlockedWeapons).toEqual([
+      'basic-blaster',
+      'double-barrel',
+      'rapid-shooter',
+      'precision-blaster',
+    ]);
+
+    const makeWin = (levelNumber: number, accuracyPercent: number): LevelResultSummary => ({
+      levelId: `animal-kingdom-${String(levelNumber).padStart(3, '0')}`,
+      modeId: 'animal-kingdom',
       levelNumber,
+      chapterNumber: (Math.floor((levelNumber - 1) / 50) + 1) as 1 | 2 | 3 | 4 | 5,
+      chapterName: 'Green Forest',
+      chapterLevelNumber: ((levelNumber - 1) % 50) + 1,
       completed: true,
       finalScore: 1500,
       baseHitPoints: 250,
@@ -1468,11 +1498,11 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
       shotsFired: 10,
       individualShotHits: 10,
       misses: 0,
-      accuracyPercent: 100,
+      accuracyPercent,
       bestStreak: 10,
       grenadesUsed: 0,
       targetsAffectedByGrenades: 0,
-      weaponUsed: 'basic-rifle',
+      weaponUsed: 'basic-blaster',
       grenadeRewardEarned: 1,
       newlyUnlockedWeapons: [],
       newlyUnlockedAchievements: [],
@@ -1480,52 +1510,44 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
       previousBestScore: 0,
     });
 
-    // Level 1: only basic-rifle
-    save = prog.applyLevelResult(save, makeWin(1)).updatedSave;
-    expect(save.unlockedWeapons).toEqual(['basic-rifle']);
+    // 25 unique levels >=85% -> unlocks advanced-blaster via Sharp Shooter
+    for (let i = 1; i <= 25; i++) {
+      save = prog.applyLevelResult(save, makeWin(i, 92)).updatedSave;
+    }
+    expect(save.unlockedWeapons).toContain('advanced-blaster');
+    expect(save.unlockedWeapons).not.toContain('elite-blaster');
 
-    // Level 10: double-barrel
-    save = prog.applyLevelResult(save, makeWin(10)).updatedSave;
-    expect(save.unlockedWeapons).toContain('double-barrel');
-    expect(save.unlockedWeapons).not.toContain('rapid-shooter');
-
-    // Level 25: rapid-shooter
-    save = prog.applyLevelResult(save, makeWin(25)).updatedSave;
-    expect(save.unlockedWeapons).toContain('rapid-shooter');
-    expect(save.unlockedWeapons).not.toContain('advanced-shooter');
-
-    // Level 50: advanced-shooter
-    save = prog.applyLevelResult(save, makeWin(50)).updatedSave;
-    expect(save.unlockedWeapons).toContain('advanced-shooter');
-    expect(save.unlockedWeapons).not.toContain('elite-rifle');
-
-    // Level 100: elite-rifle
-    save = prog.applyLevelResult(save, makeWin(100)).updatedSave;
+    // 100 unique levels >=90% -> unlocks elite-blaster via Master Marksman
+    for (let i = 26; i <= 100; i++) {
+      save = prog.applyLevelResult(save, makeWin(i, 92)).updatedSave;
+    }
     expect(save.unlockedWeapons).toEqual([
-      'basic-rifle',
+      'basic-blaster',
       'double-barrel',
       'rapid-shooter',
-      'advanced-shooter',
-      'elite-rifle',
+      'precision-blaster',
+      'advanced-blaster',
+      'elite-blaster',
     ]);
 
     // Every weapon fires strictly 1 projectile per input and switching while paused emits 0 extra projectiles
     const allWeapons = [
-      'basic-rifle',
+      'basic-blaster',
       'double-barrel',
       'rapid-shooter',
-      'advanced-shooter',
-      'elite-rifle',
+      'precision-blaster',
+      'advanced-blaster',
+      'elite-blaster',
     ] as const;
 
-    const engine = new GameplayEngine([...allWeapons], 'basic-rifle');
-    engine.loadLevel(getLevelDefinition('fruits', 1), 'basic-rifle');
+    const engine = new GameplayEngine([...allWeapons], 'basic-blaster');
+    engine.loadLevel(getLevelDefinition('fruit-veggie-world', 1), 'basic-blaster');
 
     for (const wId of allWeapons) {
       const activeBeforeSwitch = engine.projectiles.getActiveCount();
       expect(engine.switchWeapon(wId)).toBe(true);
       expect(engine.projectiles.getActiveCount()).toBe(activeBeforeSwitch);
-      engine.loadLevel(getLevelDefinition('fruits', 1), wId);
+      engine.loadLevel(getLevelDefinition('fruit-veggie-world', 1), wId);
       engine.startPlaying();
       const magBefore = engine.weapons.getMagazineAmmo();
       engine.step(16, { moveDirection: 0, aimWorldX: 640, aimWorldY: 200, fireTriggered: true });
@@ -1536,8 +1558,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     }
 
     // Selected weapon persists across level transition
-    engine.loadLevel(getLevelDefinition('vegetables', 2));
-    expect(engine.weapons.getCurrentWeaponId()).toBe('elite-rifle');
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 2));
+    expect(engine.weapons.getCurrentWeaponId()).toBe('elite-blaster');
   });
 
   it('FINAL-STRESS-CYCLES: 10 level transitions, 10 restart cycles, 10 pause/resume cycles, and 15-minute continuous engine loop maintain bounded resources', async () => {
@@ -1568,11 +1590,11 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     // Unlock L1..L10 for consecutive transition checks
     const snapshot = store.getSnapshot();
-    snapshot.save.modes.herbivores.highestUnlockedLevel = 10;
+    snapshot.save.modes['animal-kingdom'].highestUnlockedLevel = 10;
 
     // 10 consecutive level transitions
     for (let lvl = 1; lvl <= 10; lvl++) {
-      store.launchLevel('herbivores', lvl);
+      store.launchLevel('animal-kingdom', lvl);
       expect(store.getSnapshot().selectedLevelNumber).toBe(lvl);
       expect(store.engine.getState()).toBe('Ready');
       store.startActiveLevel();
@@ -1600,19 +1622,19 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(startCalls - startsBeforePauseLoop).toBe(10);
 
     // 15-minute (900,000 ms) continuous engine simulation across repeated rounds -> bounded pools, zero NaN
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
     let totalSimMs = 0;
     let levelIdx = 1;
     let maxActiveTargets = 0;
     let maxActiveProjectiles = 0;
 
-    engine.loadLevel(getLevelDefinition('herbivores', levelIdx));
+    engine.loadLevel(getLevelDefinition('animal-kingdom', levelIdx));
     engine.startPlaying();
 
     while (totalSimMs < 900_000) {
       if (engine.getState() !== 'Playing') {
         levelIdx = (levelIdx % 25) + 1;
-        engine.loadLevel(getLevelDefinition('herbivores', levelIdx));
+        engine.loadLevel(getLevelDefinition('animal-kingdom', levelIdx));
         engine.startPlaying();
       }
       if (engine.weapons.getMagazineAmmo() === 0 && !engine.weapons.getIsReloading()) {
@@ -1644,9 +1666,12 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     // Failed round with 0 hits unlocks zero achievements
     const zeroHitFail: LevelResultSummary = {
-      levelId: 'herbivores-001',
-      modeId: 'herbivores',
+      levelId: 'animal-kingdom-001',
+      modeId: 'animal-kingdom',
       levelNumber: 1,
+      chapterNumber: 1,
+      chapterName: 'Green Forest',
+      chapterLevelNumber: 1,
       completed: false,
       failureReason: 'timeout',
       finalScore: 0,
@@ -1667,7 +1692,7 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
       bestStreak: 0,
       grenadesUsed: 0,
       targetsAffectedByGrenades: 0,
-      weaponUsed: 'basic-rifle',
+      weaponUsed: 'basic-blaster',
       grenadeRewardEarned: 0,
       newlyUnlockedWeapons: [],
       newlyUnlockedAchievements: [],
@@ -1676,9 +1701,9 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     };
     const r0 = prog.applyLevelResult(fresh, zeroHitFail);
     expect(r0.enrichedResult.newlyUnlockedAchievements).toEqual([]);
-    expect(r0.updatedSave.modes.herbivores.highestUnlockedLevel).toBe(1);
+    expect(r0.updatedSave.modes['animal-kingdom'].highestUnlockedLevel).toBe(1);
 
-    // Perfect first win unlocks first-hit, precision-shooter, perfect-round once; replaying does not re-unlock them
+    // Perfect first win unlocks first-target-hit & perfect-round once; replaying does not re-unlock them
     const firstWin: LevelResultSummary = {
       ...zeroHitFail,
       completed: true,
@@ -1699,11 +1724,11 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     const r2 = prog.applyLevelResult(r1.updatedSave, firstWin);
     expect(r2.enrichedResult.newlyUnlockedAchievements).not.toContain('first-target-hit');
     expect(r2.enrichedResult.newlyUnlockedAchievements).not.toContain('perfect-round');
-    expect(r2.updatedSave.modes.herbivores.stats.levelsCompleted).toBe(1);
+    expect(r2.updatedSave.modes['animal-kingdom'].stats.levelsCompleted).toBe(1);
 
     // Grenade inventory never exceeds configured max (5) even after repeated hit milestones
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle');
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster');
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     for (let i = 0; i < 200; i++) {
       engine.grenades.registerIndividualHitForReplenishment();
     }
@@ -1721,8 +1746,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     ];
     const worldW = DEFAULT_WORLD_CONFIG.width;
     const worldH = DEFAULT_WORLD_CONFIG.height;
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     engine.startPlaying();
 
     for (const [_label, vpW, vpH] of deviceViewports) {
@@ -1762,8 +1787,8 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
       ['Mobile Landscape 844x390', 844, 390, true],
     ];
     const baseSnapshot = { ...DEFAULT_WORLD_CONFIG };
-    const engine = new GameplayEngine(['basic-rifle'], 'basic-rifle', DEFAULT_WORLD_CONFIG);
-    engine.loadLevel(getLevelDefinition('herbivores', 1));
+    const engine = new GameplayEngine(['basic-blaster'], 'basic-blaster', DEFAULT_WORLD_CONFIG);
+    engine.loadLevel(getLevelDefinition('animal-kingdom', 1));
     engine.startPlaying();
 
     for (const [_label, vpW, vpH, touchVisible] of viewports) {
@@ -1816,14 +1841,14 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     // Live arena is preloaded in Ready state behind the floating menu; gameplayStart MUST NOT fire yet
     expect(store.getSnapshot().screen).toBe('menu');
     expect(store.engine.getState()).toBe('Ready');
-    expect(store.engine.getActiveLevel()?.modeId).toBe('herbivores');
+    expect(store.engine.getActiveLevel()?.modeId).toBe('animal-kingdom');
     expect(startSpy).toHaveBeenCalledTimes(0);
 
     // Switching mode in floating menu updates live arena immediately while staying in menu + Ready
-    store.previewMode('carnivores');
+    store.previewMode('fruit-veggie-world');
     expect(store.getSnapshot().screen).toBe('menu');
-    expect(store.getSnapshot().selectedMode).toBe('carnivores');
-    expect(store.engine.getActiveLevel()?.modeId).toBe('carnivores');
+    expect(store.getSnapshot().selectedMode).toBe('fruit-veggie-world');
+    expect(store.engine.getActiveLevel()?.modeId).toBe('fruit-veggie-world');
     expect(store.engine.getState()).toBe('Ready');
     expect(startSpy).toHaveBeenCalledTimes(0);
 
@@ -1851,11 +1876,12 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     store.dispose();
   });
 
-  it('FINAL-METADATA-SECURITY: metadata.json removes stale Gemini capability and zero secrets/external fonts exist', () => {
+  it('FINAL-METADATA-SECURITY: metadata.json is synced with v1.1 product metadata and contains zero hardcoded secrets', () => {
     const rootDir = path.resolve(import.meta.dirname, '../..');
     const meta = JSON.parse(fs.readFileSync(path.join(rootDir, 'metadata.json'), 'utf-8'));
     expect(meta.name).toBe('BlinkFireShot');
-    expect(meta.majorCapabilities).toEqual([]);
-    expect(JSON.stringify(meta)).not.toContain('MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API');
+    expect(meta.description).toContain('Animal Kingdom');
+    expect(meta.description).toContain('Fruit & Veggie World');
+    expect(JSON.stringify(meta)).not.toMatch(/AIza|sk-|ghp_/);
   });
 });

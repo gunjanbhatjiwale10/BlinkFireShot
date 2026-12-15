@@ -145,10 +145,11 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
             <button
               type="button"
               onClick={() => gameStore.navigate('levels')}
-              title="Browse levels"
+              title="Browse chapters & levels"
               className="inline-flex items-center hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <span className="font-display font-bold text-slate-50">{mode.displayName}</span>
+              <span className="hidden lg:inline text-slate-400 mx-1">· Ch {hud.chapterNumber}</span>
               <span className="text-slate-500 mx-1">·</span>
               <span className="font-mono font-semibold tabular-nums text-amber-400">
                 L{hud.levelNumber}
@@ -411,16 +412,16 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
       )}
 
-      {/* READY STATE BRIEFING OVERLAY (Section 2.6 & 7.4: Objectives visible before play) */}
+      {/* READY STATE BRIEFING OVERLAY */}
       {isGameplayScreen && hud.gameplayState === 'Ready' && (
-        <div className="absolute inset-0 bg-slate-950/72 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
+        <div className="absolute inset-0 bg-slate-950/76 flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
           <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="font-display text-lg sm:text-2xl font-extrabold text-slate-50">
                 Level {levelDef.levelNumber} Briefing
               </h2>
               <p className="text-xs font-semibold text-amber-400">
-                {mode.displayName} · Band {levelDef.difficultyBand}: {levelDef.difficultyLabel}
+                {mode.displayName} · Ch {levelDef.chapterNumber}: {levelDef.chapterName}
               </p>
             </div>
             <p className="mt-1 text-xs sm:text-sm text-slate-300">{levelDef.balanceMetadata.notes}</p>
@@ -490,9 +491,9 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
       )}
 
-      {/* PAUSE OVERLAY (Section 2.6 & Section 4 provisional weapon switch while paused) */}
+      {/* PAUSE OVERLAY */}
       {isGameplayScreen && hud.gameplayState === 'Paused' && (
-        <div className="absolute inset-0 bg-slate-950/78 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
+        <div className="absolute inset-0 bg-slate-950/80 flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
           <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-xl sm:text-2xl font-extrabold text-slate-50">
@@ -506,12 +507,12 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
               Simulation, spawning, and level timers are frozen.
             </p>
 
-            {/* Weapon selector while paused (per provisional default) */}
+            {/* Weapon selector while paused */}
             <div className="mt-3.5">
               <p className="text-xs font-semibold text-slate-300 mb-1.5">
-                Switch Equipped Weapon (Unlocked)
+                Switch Equipped Weapon ({save.unlockedWeapons.length}/6 Unlocked)
               </p>
-              <div className="grid grid-cols-1 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {WEAPONS.filter((w) => save.unlockedWeapons.includes(w.weaponId)).map((w) => {
                   const selected = hud.weaponId === w.weaponId;
                   return (
@@ -519,16 +520,17 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
                       key={w.weaponId}
                       type="button"
                       onClick={() => gameStore.selectWeapon(w.weaponId)}
-                      className={`px-3 py-1.5 rounded-lg text-left text-xs flex items-center justify-between border cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-1.5 border cursor-pointer ${
                         selected
                           ? 'bg-amber-400/15 border-amber-400 text-amber-200 font-semibold'
                           : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-600'
                       }`}
                     >
-                      <span>{w.displayName}</span>
-                      <span className="font-mono tabular-nums text-[11px] text-slate-400">
-                        Mag {w.magazineCapacity} · {w.fireIntervalMs}ms
-                      </span>
+                      <span className="truncate">{w.displayName}</span>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: w.accentHex }}
+                      />
                     </button>
                   );
                 })}
@@ -571,14 +573,15 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
       )}
 
-      {/* RESULTS OVERLAY (Section 8.3 complete reconciliation — compact single-screen layout) */}
+      {/* RESULTS OVERLAY */}
       {isGameplayScreen && hud.gameplayState === 'Results' && lastResult && (
-        <div className="absolute inset-0 bg-slate-950/82 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
+        <div className="absolute inset-0 bg-slate-950/84 flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
           <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-slate-400">
-                  {mode.displayName} · Level {lastResult.levelNumber}
+                  {mode.displayName} · Ch {lastResult.chapterNumber}: {lastResult.chapterName} ·
+                  Level {lastResult.levelNumber}
                 </p>
                 <h2
                   className={`mt-0.5 font-display text-2xl sm:text-3xl font-extrabold leading-tight ${
@@ -719,7 +722,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
                 </button>
               </div>
 
-              {lastResult.completed && lastResult.levelNumber < 100 ? (
+              {lastResult.completed && lastResult.levelNumber < 250 ? (
                 <button
                   type="button"
                   onClick={() => gameStore.playNextLevel()}
