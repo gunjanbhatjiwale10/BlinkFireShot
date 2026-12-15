@@ -1,43 +1,50 @@
-# BlinkFireShot v1.0 — Release Notes
+# BlinkFireShot — Release Notes
 
-**Release Version**: `1.0.0` (Final Verification, QA & CrazyGames Submission Build)  
+## v1.1.0 — Two-Mode Consolidation & Achievement-Based Weapon Progression
+
+**Release Version**: `1.1.0`  
 **Release Status**: **`Locally Verified — CrazyGames Host Verification Pending`**  
 **Target Platform**: CrazyGames HTML5 (Basic Launch) & Standalone Modern Browsers  
-**Technology Stack**: React 19, TypeScript 7, Phaser 4.3, Vite 8, Vitest 5, Tailwind CSS 4, CrazyGames HTML5 SDK v3
+**Technology Stack**: React 19, TypeScript, Phaser 4.3, Vite 8, Vitest 5, Tailwind CSS 4, CrazyGames HTML5 SDK v3
+
+### 1. Product Structure & Gameplay Progression Updates
+- **Two Consolidated Primary Worlds (500 Levels Preserved on One Shared Engine)**:
+  - **Animal Kingdom (250 Levels · 5 Chapters × 50 Levels)**: Consolidates legacy *Herbivores*, *Carnivores*, and *Omnivores* across *Green Forest*, *Savannah Adventure*, *Wild Jungle*, *Arctic Frontier*, and *Animal Kingdom Finale* (paired Finale waves preserve every legacy level with zero silent deletions).
+  - **Fruit & Veggie World (250 Levels · 5 Chapters × 50 Levels)**: Consolidates legacy *Fruits* and *Vegetables* across *Sunny Orchard*, *Tropical Paradise*, *Vegetable Farm*, *Harvest Valley*, and *Fantasy Garden Finale* (50 mixed Fruit + Vegetable Finale levels).
+  - Documented every single legacy-to-v1.1 level ID mapping in `docs/MODE_CONSOLIDATION_MAPPING.md`.
+- **Six Equally Balanced Weapons (4 Starting + 2 Accuracy-Achievement Unlocks)**:
+  - **Available from Level 1 in Both Worlds**: *Basic Blaster*, *Double Barrel*, *Rapid Shooter*, and *Precision Blaster*.
+  - **Achievement-Unlocked Mastery Weapons**: *Advanced Blaster* (**Sharp Shooter**: 25 unique completed levels at ≥85% individual shooting accuracy) and *Elite Blaster* (**Master Marksman**: 100 unique completed levels at ≥90% individual shooting accuracy).
+  - Enforced strictly equal gameplay baseline across all 6 weapons (`1` projectile per input, max `1` hit per projectile, identical speed/fireInterval/reload/magazine/stability) differentiated by bespoke barrel silhouettes, muzzle flashes, projectile trails, and synthesized weapon audio.
+  - Added replay deduplication, strict grenade accuracy exclusion, and a celebratory Achievement Notification + Weapon Reveal overlay with one-click **Equip Now**.
+- **Lossless Save Schema Migration (`v1` → `v2`)**:
+  - Added deterministic `v0`/`v1` → `v2` upgrade in `src/persistence/migrations.ts` and `src/persistence/save-manager.ts` covering both standalone LocalStorage (with backup preservation) and CrazyGames Data Module (preserving corrupt-save protection and the 1 MB limit).
+  - Documented complete migration rules and edge cases in `docs/SAVE_MIGRATION_REPORT.md`.
+- **Visual & Responsive Arcade Polish**:
+  - Painted 10 distinct 2.5D illustrated chapter environments in `BlinkFireShotScene.ts` (5 biomes per world).
+  - Redesigned the single-screen live-arena floating menu, Worlds selector (2 primary world cards only), Chapters & Levels browser (5 chapters × 50 levels), 6-weapon Arsenal with custom SVG illustrations and locked previews, and Achievements screen highlighting Sharp Shooter & Master Marksman.
+
+### 2. Verification & Release Packaging (`v1.1.0`)
+- **Automated Verification**: `npm run lint` (`tsc --noEmit`), `npm run test` (`37 / 37` passing across `src/tests/acceptance.test.ts` and `src/tests/v11-consolidation.test.ts`), and `npm run build` all pass cleanly.
+- **Real Chromium Headless Visual QA**: Verified built `dist/` bundle across desktop (`1920×1080`), tablet (`1024×768`), mobile portrait (`390×844`), and mobile landscape (`844×390`) with zero page errors and zero outer viewport scrolling (`qa-evidence/v1.1/`, summarized in `docs/V1_1_RELEASE_QA_REPORT.md`).
+- **Release Archives**:
+  - `BlinkFireShot-v1.1-CrazyGames-Distribution.zip` (upload-ready `dist/` bundle with `index.html` at root and relative `./assets/...` paths)
+  - `BlinkFireShot-v1.1-Release-Source.zip` (clean reproducible source with canonical `package-lock.json`)
+  - All prior v1.0 baseline archives remain preserved untouched.
 
 ---
 
-## 1. Summary of Changes in Final Verification Build (from v1.0 PRC)
+## v1.0.0 — Final Verification, QA & CrazyGames Submission Build (Baseline History)
 
 ### Hardening, Hygiene & Resource Management
-- **Metadata Cleanup (`metadata.json`)**: Removed stale unused `"MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"` capability so project metadata accurately reflects a pure client-side HTML5 arcade game with zero AI/backend dependencies.
-- **Audio Timer Disposal (`src/audio/audio-manager.ts`)**: Tracked all delayed synthesized SFX `setTimeout` handles via `scheduleTone()` and cleared them on `dispose()` to eliminate orphaned post-teardown audio callbacks.
-- **Per-Frame GC Reduction (`src/systems/target-manager.ts`, `src/systems/projectile-manager.ts`)**: Replaced per-frame `.filter()` array allocations in `getActiveTargets()` and `getActiveProjectiles()` with reusable internal buffers while preserving exact gameplay behavior.
-
-### Verification, Stress Coverage & Documentation
-- **Expanded Automated Acceptance Suite (`src/tests/acceptance.test.ts` — `30 / 30` passing)**:
-  - Added `FINAL-WEAPONS-ALL-5` covering all 5 weapon unlock thresholds (`1, 10, 25, 50, 100`), zero extra projectiles on switch, persistence across transitions, and strict 1-input = 1-projectile enforcement across every weapon.
-  - Added `FINAL-STRESS-CYCLES` executing 10 consecutive level transitions, 10 restart cycles, 10 pause/resume cycles (verifying exact balanced `gameplayStart`/`gameplayStop` counts), and a simulated 15-minute (`900,000 ms`) continuous engine loop.
-  - Added `FINAL-PROGRESSION-ACHIEVEMENTS-NO-DUP` verifying zero unlocks on failed 0-hit rounds, single-trigger achievements (`first-target-hit`, `perfect-round`), no duplicate unlocks on replay, and grenade cap `<= 5`.
-  - Added `FINAL-VIEWPORTS-6-CLASSES` validating geometry, rail bounds, and upper-180° firing across all 6 desktop/tablet/mobile viewport classes (`1920×1080`, `1366×768`, `1024×768`, `768×1024`, `390×844`, `844×390`) including portrait/landscape orientation switches.
-  - Added `FINAL-METADATA-SECURITY` verifying clean `metadata.json` capabilities.
-- **Exact CrazyGames Cover Exports (`submission-assets/covers/`)**: Exported and visually verified exact portal dimensions—`1920×1080` landscape, `800×1200` portrait, and `800×800` square—with original masters archived in `submission-assets/covers/masters/`.
-- **Complete Verification Evidence Pack (`docs/`)**:
-  - `docs/BUILD_VERIFICATION_REPORT.md`
-  - `docs/CRAZYGAMES_SDK_VERIFICATION.md`
-  - `docs/RUNTIME_QA_REPORT.md`
-  - `docs/LEVEL_VALIDATION_TRACKER.md`
-  - `docs/CRAZYGAMES_SUBMISSION_METADATA.md`
-  - `docs/FINAL_RELEASE_READINESS.md`
-- **Final Release Archives**:
-  - `BlinkFireShot-v1.0-Release-Source.zip` (clean reproducible source with canonical `package-lock.json`; excludes `node_modules/`, `dist/`, `.git/`, `bun.lock`, temporary files, and archives)
-  - `BlinkFireShot-v1.0-CrazyGames-Distribution.zip` (upload-ready `dist/` bundle with `index.html` at root and relative `./assets/...` paths)
-
-*(Preserves all prior v1.0 PRC hardening: CrazyGames SDK v3 initialization timeout/race guards, `SDK.data` guest/logged-in saves with migration-marker verification, standalone LocalStorage fallback, AudioContext gesture/interruption recovery, zero external fonts, and zero custom fullscreen control.)*
+- **Audio Timer Disposal (`src/audio/audio-manager.ts`)**: Tracked all delayed synthesized SFX `setTimeout` handles via `scheduleTone()` and cleared them on `dispose()`.
+- **Per-Frame GC Reduction (`src/systems/target-manager.ts`, `src/systems/projectile-manager.ts`)**: Replaced per-frame `.filter()` allocations with reusable internal buffers.
+- **Exact CrazyGames Cover Exports (`submission-assets/covers/`)**: Exported `1920×1080` landscape, `800×1200` portrait, and `800×800` square covers.
+- **Core CrazyGames SDK v3 Hardening**: Initialization timeout/race guards, `SDK.data` guest/logged-in saves with migration-marker verification, standalone LocalStorage fallback, AudioContext gesture/interruption recovery, zero external fonts, and zero custom fullscreen controls.
 
 ---
 
-## 2. Reproducible Build & Verification Commands
+## Reproducible Build & Verification Commands
 
 ```bash
 npm ci
@@ -47,12 +54,9 @@ npm run build
 npm run preview
 ```
 
----
+## Items Remaining Before CrazyGames Portal Submission
 
-## 3. Items Remaining Before CrazyGames Portal Submission
-
-1. **Live CrazyGames Preview / QA Tool Validation**: Upload `BlinkFireShot-v1.0-CrazyGames-Distribution.zip` to the CrazyGames Developer Portal Preview with **Progress Save** enabled and complete `docs/CRAZYGAMES_SDK_VERIFICATION.md` Section 4.
-2. **Real Browser & Physical Mobile QA**: Run `docs/RUNTIME_QA_REPORT.md` Section 3 across desktop browsers and physical iOS/Android devices (no browser binary or mobile hardware exists in this build container).
-3. **Gameplay Screenshots & Preview Videos**: Capture real screenshots and mandatory silent `16:9` & `2:3` preview videos (`<= 20s`, `<= 50 MB`, no audio) directly from the running `dist/` build.
-4. **Human Level Playtesting**: All 500 generated levels are **`Structurally validated` / `Not played`** (`balanceMetadata.testStatus = 'pending-playtest'`); execute the prioritized 135-level playtest queue in `docs/LEVEL_VALIDATION_TRACKER.md`.
-5. **Product-Owner Sign-Off**: Trademark/domain clearance for provisional name `BlinkFireShot`, confirmation of non-lethal arcade-tag visuals, optional retouch of the subtle `180°` callout on the `800×800` square cover, and confirmation of provisional weapon/progression defaults.
+1. **Live CrazyGames Preview / QA Tool Validation**: Upload `BlinkFireShot-v1.1-CrazyGames-Distribution.zip` to the CrazyGames Developer Portal Preview with **Progress Save** enabled and complete `docs/CRAZYGAMES_SDK_VERIFICATION.md` Section 4.
+2. **Physical Mobile Device QA**: Confirm touch ergonomics and Safari/Chrome audio behavior on physical iOS and Android devices.
+3. **Gameplay Screenshots & Preview Videos**: Capture final marketing screenshots and mandatory silent `16:9` & `2:3` preview videos (`<= 20s`, `<= 50 MB`, no audio) directly from the running v1.1 `dist/` build.
+4. **Human Level Playtesting**: All 500 generated levels carry `balanceMetadata.testStatus = 'pending-playtest'` until human playtesting sign-off.
