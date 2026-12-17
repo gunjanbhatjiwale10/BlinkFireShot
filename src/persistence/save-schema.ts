@@ -2,13 +2,25 @@ import {
   SAVE_SCHEMA_VERSION,
   type ModeId,
   type ModeProgressRecord,
+  type MotionControlSettings,
   type PlayerSettings,
-  type SaveDataV2,
+  type SaveDataV3,
+  type SurvivalModeRecord,
+  type SurvivalRecordsMap,
   type WeaponId,
 } from '../config/types';
 import { ACHIEVEMENT_CATALOG } from '../data/achievements';
+import { DEFAULT_DIFFICULTY, DIFFICULTY_IDS } from '../data/difficulty';
 import { MODE_IDS } from '../data/modes';
 import { STARTING_WEAPON_IDS, WEAPON_MAP } from '../data/weapons';
+
+export const DEFAULT_MOTION_CONTROL_SETTINGS: MotionControlSettings = {
+  controlMode: 'touch',
+  sensitivity: 1.2,
+  deadzone: 0.08,
+  invertAxis: false,
+  calibrationOffsetDeg: 0,
+};
 
 export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   musicVolume: 0.35,
@@ -19,6 +31,8 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   aimGuideEnabled: true,
   quality: 'high',
   mobileDragRail: true,
+  difficulty: DEFAULT_DIFFICULTY,
+  motionControls: { ...DEFAULT_MOTION_CONTROL_SETTINGS },
 };
 
 export function createEmptyModeRecord(): ModeProgressRecord {
@@ -38,8 +52,31 @@ export function createEmptyModeRecord(): ModeProgressRecord {
   };
 }
 
+export function createEmptySurvivalModeRecord(): SurvivalModeRecord {
+  return {
+    runsPlayed: 0,
+    completions: 0,
+    bestScore: 0,
+    bestWave: 0,
+    bestTargetsDestroyed: 0,
+    bestAccuracy: 0,
+    bestStreak: 0,
+    longestDurationSec: 0,
+    totalScore: 0,
+    totalTargetsDestroyed: 0,
+    totalPlayTimeSec: 0,
+  };
+}
+
+export function createEmptySurvivalRecords(): SurvivalRecordsMap {
+  return {
+    survivalRush: createEmptySurvivalModeRecord(),
+    endlessMarathon: createEmptySurvivalModeRecord(),
+  };
+}
+
 /** Lightweight deterministic FNV-1a checksum to detect partial writes or save tampering */
-export function computeSaveChecksum(payloadWithoutChecksum: Omit<SaveDataV2, 'checksum'>): string {
+export function computeSaveChecksum(payloadWithoutChecksum: Omit<SaveDataV3, 'checksum'>): string {
   const json = JSON.stringify(payloadWithoutChecksum);
   let hash = 2166136261;
   for (let i = 0; i < json.length; i++) {
@@ -49,7 +86,7 @@ export function computeSaveChecksum(payloadWithoutChecksum: Omit<SaveDataV2, 'ch
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Deterministic FNV-1a checksum helper for legacy v1 validation during migration */
+/** Deterministic FNV-1a checksum helper for legacy v1/v2 validation during migration */
 export function computeLegacyV1Checksum(objWithoutChecksum: Record<string, unknown>): string {
   const json = JSON.stringify(objWithoutChecksum);
   let hash = 2166136261;
@@ -60,7 +97,7 @@ export function computeLegacyV1Checksum(objWithoutChecksum: Record<string, unkno
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export function createFreshSaveData(): SaveDataV2 {
+export function createFreshSaveData(): SaveDataV3 {
   const modes = MODE_IDS.reduce((acc, modeId) => {
     acc[modeId] = createEmptyModeRecord();
     return acc;
@@ -69,9 +106,9 @@ export function createFreshSaveData(): SaveDataV2 {
   const achievements = ACHIEVEMENT_CATALOG.reduce((acc, ach) => {
     acc[ach.id] = { unlocked: false, progress: 0 };
     return acc;
-  }, {} as SaveDataV2['achievements']);
+  }, {} as SaveDataV3['achievements']);
 
-  const base: Omit<SaveDataV2, 'checksum'> = {
+  const base: Omit<SaveDataV3, 'checksum'> = {
     schemaVersion: SAVE_SCHEMA_VERSION,
     savedAt: new Date().toISOString(),
     selectedWeapon: 'basic-blaster',
@@ -95,7 +132,11 @@ export function createFreshSaveData(): SaveDataV2 {
       bestAccuracy: 0,
       playTimeSec: 0,
     },
-    settings: { ...DEFAULT_PLAYER_SETTINGS },
+    settings: {
+      ...DEFAULT_PLAYER_SETTINGS,
+      motionControls: { ...DEFAULT_MOTION_CONTROL_SETTINGS },
+    },
+    survivalRecords: createEmptySurvivalRecords(),
   };
 
   return {
@@ -104,7 +145,7 @@ export function createFreshSaveData(): SaveDataV2 {
   };
 }
 
-export function isValidSaveDataV2(candidate: unknown): candidate is SaveDataV2 {
+export function isValidSaveDataV3(candidate: unknown): candidate is SaveDataV3 {
   if (!candidate || typeof candidate !== 'object') return false;
   const obj = candidate as Record<string, unknown>;
   if (obj.schemaVersion !== SAVE_SCHEMA_VERSION) return false;
@@ -145,11 +186,27 @@ export function isValidSaveDataV2(candidate: unknown): candidate is SaveDataV2 {
 
   if (!obj.lifetimeStats || typeof obj.lifetimeStats !== 'object') return false;
   if (!obj.settings || typeof obj.settings !== 'object') return false;
+  const settingsObj = obj.settings as Record<string, unknown>;
+  if (
+    typeof settingsObj.difficulty !== 'string' ||
+    !DIFFICULTY_IDS.includes(settingsObj.difficulty as (typeof DIFFICULTY_IDS)[number])
+  ) {
+    return false;
+  }
+  const mc = settingsObj.motionControls as Record<string, unknown> | undefined;
+  if (!mc || typeof mc !== 'object') return false;
+  if (mc.controlMode !== 'touch' && mc.controlMode !== 'motion') return false;
 
-  const { checksum, ...rest } = obj as unknown as SaveDataV2;
+  if (!obj.survivalRecords || typeof obj.survivalRecords !== 'object') return false;
+  const sr = obj.survivalRecords as Record<string, unknown>;
+  if (!sr.survivalRush || typeof sr.survivalRush !== 'object') return false;
+  if (!sr.endlessMarathon || typeof sr.endlessMarathon !== 'object') return false;
+
+  const { checksum, ...rest } = obj as unknown as SaveDataV3;
   const expected = computeSaveChecksum(rest);
   return checksum === expected;
 }
 
-/** Backwards-compatible export alias */
-export const isValidSaveDataV1 = isValidSaveDataV2;
+/** Backwards-compatible export aliases */
+export const isValidSaveDataV2 = isValidSaveDataV3;
+export const isValidSaveDataV1 = isValidSaveDataV3;

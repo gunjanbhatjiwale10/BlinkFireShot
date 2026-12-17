@@ -16,6 +16,7 @@ export function mountPhaserGame(params: {
   engine: GameplayEngine;
   audio: AudioManager;
   mobileInput: MobileInputState;
+  getMotionMoveDirection?: () => number;
   getSettings: () => PlayerSettings;
   getTouchControlsVisible: () => boolean;
   onPauseToggle: () => void;
@@ -32,6 +33,7 @@ export function mountPhaserGame(params: {
     engine: params.engine,
     audio: params.audio,
     mobileInput: params.mobileInput,
+    getMotionMoveDirection: params.getMotionMoveDirection,
     getSettings: params.getSettings,
     getTouchControlsVisible: params.getTouchControlsVisible,
     onPauseToggle: params.onPauseToggle,

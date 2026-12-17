@@ -466,7 +466,7 @@ describe('BlinkFireShot v1.1 — Two-Mode Consolidation, Six Weapons & Save Migr
     const mgr = new SaveManager(storage);
     const load1 = await mgr.initializePersistence('standalone', null);
     expect(load1.migratedLegacySave).toBe(true);
-    expect(load1.data.schemaVersion).toBe(2);
+    expect(load1.data.schemaVersion).toBe(3);
 
     // Weapons: 4 starters + preserved advanced-blaster (mapped from advanced-shooter); selectedWeapon mapped!
     expect(load1.data.selectedWeapon).toBe('advanced-blaster');
@@ -504,7 +504,7 @@ describe('BlinkFireShot v1.1 — Two-Mode Consolidation, Six Weapons & Save Migr
     const mgrReload = new SaveManager(storage);
     const load2 = await mgrReload.initializePersistence('standalone', null);
     expect(load2.migratedLegacySave).toBe(false);
-    expect(load2.data.schemaVersion).toBe(2);
+    expect(load2.data.schemaVersion).toBe(3);
     expect(load2.data.selectedWeapon).toBe('advanced-blaster');
   });
 
@@ -547,7 +547,7 @@ describe('BlinkFireShot v1.1 — Two-Mode Consolidation, Six Weapons & Save Migr
     await store.bootstrap();
 
     const snap = store.getSnapshot();
-    expect(snap.save.schemaVersion).toBe(2);
+    expect(snap.save.schemaVersion).toBe(3);
     expect(snap.save.selectedWeapon).toBe('elite-blaster');
     expect(snap.save.unlockedWeapons).toContain('elite-blaster');
     expect(snap.save.modes['fruit-veggie-world'].completedLevels[200]?.bestScore).toBe(5500);
@@ -555,7 +555,7 @@ describe('BlinkFireShot v1.1 — Two-Mode Consolidation, Six Weapons & Save Migr
 
     // Persisted upgraded v2 record back into CrazyGames Data Module, zero local writes
     const storedPlatform = JSON.parse(cgMap.get(PLATFORM_DATA_KEY) ?? '{}');
-    expect(storedPlatform.schemaVersion).toBe(2);
+    expect(storedPlatform.schemaVersion).toBe(3);
     expect(localStorage.map.size).toBe(0);
 
     // Corrupt v1 record still rejected cleanly by migrateSaveData

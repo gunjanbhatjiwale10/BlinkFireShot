@@ -31,6 +31,7 @@ export class WeaponManager {
   private reloadTimerMs = 0;
   private shotSequence = 0;
   private nextBarrelLeft = true;
+  private infiniteReserve = false;
 
   constructor(
     unlocked: WeaponId[] = [...STARTING_WEAPON_IDS],
@@ -72,20 +73,35 @@ export class WeaponManager {
     if (this.magazineAmmo > def.magazineCapacity) {
       const overflow = this.magazineAmmo - def.magazineCapacity;
       this.magazineAmmo = def.magazineCapacity;
-      this.reserveAmmo += overflow;
+      if (!this.infiniteReserve) {
+        this.reserveAmmo += overflow;
+      }
     }
     return true;
   }
 
-  public configureForLevel(totalAmmo: number): void {
+  public configureForLevel(
+    totalAmmo: number,
+    options?: { infiniteReserve?: boolean }
+  ): void {
     const def = this.getCurrentWeapon();
-    const safeTotal = Math.max(def.magazineCapacity, totalAmmo);
-    this.magazineAmmo = Math.min(def.magazineCapacity, safeTotal);
-    this.reserveAmmo = Math.max(0, safeTotal - this.magazineAmmo);
+    this.infiniteReserve = Boolean(options?.infiniteReserve);
+    if (this.infiniteReserve) {
+      this.magazineAmmo = def.magazineCapacity;
+      this.reserveAmmo = 999;
+    } else {
+      const safeTotal = Math.max(def.magazineCapacity, totalAmmo);
+      this.magazineAmmo = Math.min(def.magazineCapacity, safeTotal);
+      this.reserveAmmo = Math.max(0, safeTotal - this.magazineAmmo);
+    }
     this.cooldownMs = 0;
     this.isReloading = false;
     this.reloadTimerMs = 0;
     this.nextBarrelLeft = true;
+  }
+
+  public isInfiniteReserve(): boolean {
+    return this.infiniteReserve;
   }
 
   public update(dtMs: number): { reloadCompleted: boolean } {
@@ -108,7 +124,7 @@ export class WeaponManager {
     const def = this.getCurrentWeapon();
     if (this.isReloading) return false;
     if (this.magazineAmmo >= def.magazineCapacity) return false;
-    if (this.reserveAmmo <= 0) return false;
+    if (!this.infiniteReserve && this.reserveAmmo <= 0) return false;
 
     this.isReloading = true;
     this.reloadTimerMs = def.reloadDurationMs;
@@ -117,10 +133,15 @@ export class WeaponManager {
 
   private finishReload(): void {
     const def = this.getCurrentWeapon();
-    const needed = Math.max(0, def.magazineCapacity - this.magazineAmmo);
-    const loaded = Math.min(needed, this.reserveAmmo);
-    this.magazineAmmo += loaded;
-    this.reserveAmmo -= loaded;
+    if (this.infiniteReserve) {
+      this.magazineAmmo = def.magazineCapacity;
+      this.reserveAmmo = 999;
+    } else {
+      const needed = Math.max(0, def.magazineCapacity - this.magazineAmmo);
+      const loaded = Math.min(needed, this.reserveAmmo);
+      this.magazineAmmo += loaded;
+      this.reserveAmmo -= loaded;
+    }
     this.isReloading = false;
     this.reloadTimerMs = 0;
   }

@@ -99,6 +99,90 @@ export function StatisticsScreen({ state }: StatisticsScreenProps) {
           </table>
         </div>
       </div>
+
+      {/* Isolated Survival & Arcade Mode Records */}
+      <div className="bg-slate-950/65 border border-violet-500/30 rounded-lg overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="font-display text-sm font-bold text-slate-100">
+            Survival & Arcade Records
+          </h3>
+          <span className="text-[11px] text-slate-400">
+            Isolated from campaign worlds & accuracy unlock counts
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-900/80 text-[11px] text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="py-2 px-4 font-semibold">Arcade Mode</th>
+                <th className="py-2 px-3 font-semibold">Runs</th>
+                <th className="py-2 px-3 font-semibold">Clears / Longest</th>
+                <th className="py-2 px-3 font-semibold">Best Score</th>
+                <th className="py-2 px-3 font-semibold">Best Wave</th>
+                <th className="py-2 px-3 font-semibold">Best Acc</th>
+                <th className="py-2 px-3 font-semibold">Best Streak</th>
+                <th className="py-2 px-4 font-semibold">Targets Tagged</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/80 font-mono tabular-nums text-slate-200">
+              {(() => {
+                const rush = state.save.survivalRecords?.survivalRush;
+                const marathon = state.save.survivalRecords?.endlessMarathon;
+                const longestMins = Math.floor((marathon?.longestDurationSec ?? 0) / 60);
+                const longestSecs = Math.floor((marathon?.longestDurationSec ?? 0) % 60);
+                const marathonLongestLabel =
+                  (marathon?.longestDurationSec ?? 0) > 0
+                    ? `${longestMins}:${longestSecs.toString().padStart(2, '0')}`
+                    : '—';
+                return (
+                  <>
+                    <tr className="hover:bg-slate-800/30">
+                      <td className="py-2 px-4 font-sans font-semibold text-orange-200">
+                        Survival Rush
+                      </td>
+                      <td className="py-2 px-3">{rush?.runsPlayed ?? 0}</td>
+                      <td className="py-2 px-3 text-emerald-400">
+                        {rush?.completions ?? 0} clears
+                      </td>
+                      <td className="py-2 px-3 text-amber-300 font-semibold">
+                        {(rush?.bestScore ?? 0) > 0 ? rush!.bestScore.toLocaleString() : '—'}
+                      </td>
+                      <td className="py-2 px-3">
+                        {(rush?.bestWave ?? 0) > 0 ? `W${rush!.bestWave}` : '—'}
+                      </td>
+                      <td className="py-2 px-3">{(rush?.bestAccuracy ?? 0).toFixed(1)}%</td>
+                      <td className="py-2 px-3">x{rush?.bestStreak ?? 0}</td>
+                      <td className="py-2 px-4">
+                        {(rush?.totalTargetsDestroyed ?? 0).toLocaleString()}
+                      </td>
+                    </tr>
+                    <tr className="hover:bg-slate-800/30">
+                      <td className="py-2 px-4 font-sans font-semibold text-violet-200">
+                        Endless Marathon
+                      </td>
+                      <td className="py-2 px-3">{marathon?.runsPlayed ?? 0}</td>
+                      <td className="py-2 px-3 text-violet-300">{marathonLongestLabel}</td>
+                      <td className="py-2 px-3 text-amber-300 font-semibold">
+                        {(marathon?.bestScore ?? 0) > 0
+                          ? marathon!.bestScore.toLocaleString()
+                          : '—'}
+                      </td>
+                      <td className="py-2 px-3">
+                        {(marathon?.bestWave ?? 0) > 0 ? `W${marathon!.bestWave}` : '—'}
+                      </td>
+                      <td className="py-2 px-3">{(marathon?.bestAccuracy ?? 0).toFixed(1)}%</td>
+                      <td className="py-2 px-3">x{marathon?.bestStreak ?? 0}</td>
+                      <td className="py-2 px-4">
+                        {(marathon?.totalTargetsDestroyed ?? 0).toLocaleString()}
+                      </td>
+                    </tr>
+                  </>
+                );
+              })()}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

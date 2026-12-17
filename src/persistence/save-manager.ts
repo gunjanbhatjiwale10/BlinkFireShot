@@ -1,4 +1,4 @@
-import type { SaveDataV1 } from '../config/types';
+import { SAVE_SCHEMA_VERSION, type SaveDataV1 } from '../config/types';
 import { MODES } from '../data/modes';
 import { STARTING_WEAPON_IDS } from '../data/weapons';
 import type { PlatformDataProvider } from '../platform/crazygames-adapter';
@@ -121,7 +121,9 @@ function hasMeaningfulProgress(save: SaveDataV1): boolean {
     save.selectedWeapon !== 'basic-blaster' ||
     save.qualifyingLevels85.length > 0 ||
     save.lifetimeStats.totalScore > 0 ||
-    save.lifetimeStats.totalShotsFired > 0
+    save.lifetimeStats.totalShotsFired > 0 ||
+    (save.survivalRecords?.survivalRush.runsPlayed ?? 0) > 0 ||
+    (save.survivalRecords?.endlessMarathon.runsPlayed ?? 0) > 0
   );
 }
 
@@ -1160,7 +1162,7 @@ export class SaveManager {
   private wasLegacySchemaRecord(raw: string): boolean {
     try {
       const parsed = JSON.parse(raw) as { schemaVersion?: unknown };
-      return parsed?.schemaVersion !== 2;
+      return parsed?.schemaVersion !== SAVE_SCHEMA_VERSION;
     } catch {
       return false;
     }

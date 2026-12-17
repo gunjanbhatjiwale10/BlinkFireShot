@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Trash2, Volume2, VolumeX } from 'lucide-react';
+import { Compass, RotateCcw, Smartphone, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { DIFFICULTY_ORDER, DIFFICULTY_PRESETS, getDifficultyPreset } from '../../data/difficulty';
 import { gameStore, type AppStateSnapshot } from '../../state/game-store';
 
 interface SettingsScreenProps {
@@ -28,6 +29,9 @@ const SYNC_STATUS_LABELS: Record<AppStateSnapshot['platformSyncStatus'], string>
 
 export function SettingsScreen({ state }: SettingsScreenProps) {
   const { settings } = state.save;
+  const { motionControls } = settings;
+  const { motionRuntime } = state;
+  const activeDifficulty = getDifficultyPreset(settings.difficulty);
   const [confirmReset, setConfirmReset] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
@@ -181,6 +185,46 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
             </div>
           </section>
 
+          <section className="bg-slate-950/65 border border-slate-800 rounded-lg p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-bold text-slate-100">Gameplay Difficulty</h3>
+              <span className="text-[11px] font-mono text-amber-300 font-semibold">
+                {activeDifficulty.label} · {Math.round(activeDifficulty.targetSpeedMultiplier * 100)}% Speed
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {DIFFICULTY_ORDER.map((diffId) => {
+                const preset = DIFFICULTY_PRESETS[diffId];
+                const active = settings.difficulty === diffId;
+                return (
+                  <button
+                    key={diffId}
+                    type="button"
+                    onClick={() => gameStore.updateSettings({ difficulty: diffId })}
+                    className={`px-2.5 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                      active
+                        ? 'bg-amber-400/15 border-amber-400 text-amber-200'
+                        : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">{preset.label}</p>
+                    <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                      {diffId === 'easy'
+                        ? '-15% speed · +2/+3 esc'
+                        : diffId === 'hard'
+                        ? '+18% speed · -1/-3 esc'
+                        : '100% v1.1 baseline'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-400 leading-snug">
+              Adjusts target movement speed and escape limits only. Scoring math, weapon power, and
+              achievements stay unchanged.
+            </p>
+          </section>
+
           <section className="bg-slate-950/65 border border-slate-800 rounded-lg p-3.5 space-y-3">
             <h3 className="font-display text-sm font-bold text-slate-100">Controls & Display</h3>
 
@@ -260,6 +304,162 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
             </div>
           </section>
         </div>
+
+        {/* Right Column: Mobile Motion Controls + Save Data */}
+        <div className="space-y-3">
+          <section className="bg-slate-950/65 border border-slate-800 rounded-lg p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-bold text-slate-100 inline-flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-sky-400" />
+                <span>Mobile Motion Controls</span>
+              </h3>
+              <div className="flex items-center gap-1 p-0.5 bg-slate-900 rounded-md border border-slate-800 shrink-0">
+                {(
+                  [
+                    { id: 'touch', label: 'Touch' },
+                    { id: 'motion', label: 'Motion Tilt' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => void gameStore.setMotionControlMode(opt.id)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded cursor-pointer ${
+                      motionControls.controlMode === opt.id
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              role="status"
+              className={`px-2.5 py-1.5 rounded-md border text-[11px] leading-snug ${
+                motionRuntime.status === 'active'
+                  ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+                  : motionControls.controlMode === 'motion' && motionRuntime.isFallbackActive
+                  ? 'bg-amber-950/40 border-amber-700/60 text-amber-200'
+                  : 'bg-slate-900/70 border-slate-800 text-slate-300'
+              }`}
+            >
+              {motionRuntime.statusMessage}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="motion-sens" className="text-xs font-medium text-slate-200">
+                  Tilt Sensitivity ({motionControls.sensitivity.toFixed(1)}x)
+                </label>
+                <input
+                  id="motion-sens"
+                  type="range"
+                  min={0.5}
+                  max={2.5}
+                  step={0.1}
+                  value={motionControls.sensitivity}
+                  onChange={(e) =>
+                    gameStore.updateSettings({
+                      motionControls: {
+                        ...motionControls,
+                        sensitivity: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="mt-1 w-full accent-sky-400"
+                />
+              </div>
+              <div>
+                <label htmlFor="motion-dz" className="text-xs font-medium text-slate-200">
+                  Tilt Deadzone ({Math.round(motionControls.deadzone * 100)}%)
+                </label>
+                <input
+                  id="motion-dz"
+                  type="range"
+                  min={0.02}
+                  max={0.25}
+                  step={0.01}
+                  value={motionControls.deadzone}
+                  onChange={(e) =>
+                    gameStore.updateSettings({
+                      motionControls: {
+                        ...motionControls,
+                        deadzone: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="mt-1 w-full accent-sky-400"
+                />
+              </div>
+            </div>
+
+            {/* Live Horizontal Tilt Meter */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono tabular-nums">
+                <span>Left (-100%)</span>
+                <span>
+                  Tilt {Math.round(motionRuntime.tiltNorm * 100)}% · Zero{' '}
+                  {motionControls.calibrationOffsetDeg.toFixed(1)}°
+                </span>
+                <span>Right (+100%)</span>
+              </div>
+              <div className="relative h-2.5 w-full rounded bg-slate-900 border border-slate-800 overflow-hidden">
+                <div className="absolute left-1/2 top-0 bottom-0 w-0.5 bg-slate-500/80 -translate-x-1/2 z-10" />
+                <div
+                  className="absolute top-0 bottom-0 bg-sky-400 transition-all duration-75"
+                  style={{
+                    left:
+                      motionRuntime.tiltNorm >= 0
+                        ? '50%'
+                        : `${50 + motionRuntime.tiltNorm * 50}%`,
+                    width: `${Math.abs(motionRuntime.tiltNorm) * 50}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void gameStore.enableAndCalibrateMotion()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 rounded-md cursor-pointer"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>
+                  {motionRuntime.status === 'active'
+                    ? 'Calibrate Neutral Tilt'
+                    : 'Enable & Calibrate Tilt'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  gameStore.updateSettings({
+                    motionControls: {
+                      ...motionControls,
+                      invertAxis: !motionControls.invertAxis,
+                    },
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
+                  motionControls.invertAxis
+                    ? 'bg-sky-400/20 border-sky-400 text-sky-200'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Invert Axis: {motionControls.invertAxis ? 'On' : 'Off'}</span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-snug">
+              Tilt moves only horizontally along the bottom rail. Touch pads, drag rail, and keys
+              always override tilt instantly.
+            </p>
+          </section>
 
         {/* Right Column: Save Data, Corrupt Recovery & Authoritative Reset */}
         <section className="bg-slate-950/65 border border-slate-800 rounded-lg p-3.5 flex flex-col justify-between gap-3">
@@ -359,6 +559,7 @@ export function SettingsScreen({ state }: SettingsScreenProps) {
             )}
           </div>
         </section>
+        </div>
       </div>
     </div>
   );

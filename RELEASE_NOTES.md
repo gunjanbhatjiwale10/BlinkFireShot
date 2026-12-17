@@ -1,5 +1,35 @@
 # BlinkFireShot — Release Notes
 
+## v1.2.0 — 4-Mode Arcade Evolution, Difficulty Presets, Target Visibility & Mobile Motion Controls
+
+**Release Version**: `1.2.0`  
+**Release Status**: **`Standalone & Automated Verified — CrazyGames Host & Physical Mobile Hardware Verification Pending`**  
+**Target Platform**: CrazyGames HTML5 (Basic Launch) & Standalone Modern Browsers  
+**Technology Stack**: React 19, TypeScript, Phaser 4.3, Vite 8, Vitest 5, Tailwind CSS 4, CrazyGames HTML5 SDK v3
+
+### 1. New Features & Gameplay Polish (`v1.2.0`)
+- **Two New Infinite/Timed Arcade Modes Alongside All 500 Campaign Levels**:
+  - **Survival Rush (5:00 Timed Mixed-Target Mode)**: 10 waves escalating across all 33 target archetypes in an animated 2.5D Sunset Arena (`15` base escape limit, infinite reserve reloads, isolated personal records).
+  - **Endless Marathon (Unlimited Endurance Mode)**: Escalates every `45s` or `20` destroyed targets in an animated 2.5D Twilight Coliseum with capped fairness ceilings, `O(1)` memory-bounded event/idempotency logs, `12` base escape limit, and `HH:MM:SS` upward clock.
+- **Difficulty Presets (`Easy`, `Normal`, `Hard`) & Target Readability**:
+  - Scales **only** target movement speeds (`0.85x` Easy / `1.0x` Normal capped at `365 px/s` / `1.18x` Hard) and escape limits (`+2/0/-1` campaign, `+3/0/-3` survival) while leaving scoring math, weapon baseline parameters, grenade behavior, and achievement thresholds untouched.
+  - Upgraded all 33 targets with `#080E1A` 8-way dark silhouette outlines, custom canvas artwork, and pooled 3-segment HP bars.
+- **Mobile Motion Controls (Horizontal Tilt Steering)**:
+  - Added opt-in `MotionInputController` (`src/systems/motion-input-controller.ts`) with secure-context checks, user-gesture iOS `requestPermission()`, `1500 ms` sensor heartbeat fallback (for blocked CrazyGames iframes or sensorless desktops), gravity-vector + Euler orientation extraction across `0°/90°/180°/270°`, EMA smoothing, calibration zero, deadzone, sensitivity, and axis inversion.
+  - Strictly horizontal rail steering with instant override priority (`Keyboard / Touch Pads > Drag Rail > Motion Tilt`) and zero sensor network transmission.
+- **Lossless Save Schema Migration (`v0 / v1 / v2` → `v3`)**:
+  - Bumped `SAVE_SCHEMA_VERSION = 3` (`SaveDataV3`) persisting `difficulty` and `motionControls` alongside full campaign, survival/marathon, achievement, and weapon state across both Standalone `localStorage` and CrazyGames Data Module (`0` parallel `localStorage` writes).
+
+### 2. Verification & Release Packaging (`v1.2.0`)
+- **Automated Verification**: `npm run lint` (`tsc --noEmit`), `npm run test` (`59 / 59` passing across 7 Vitest suites), and `npm run build` all pass cleanly.
+- **Headless Chromium Visual QA (`dist/` bundle)**: Verified desktop (`1920×1080`, `1366×768`), tablet (`1024×768`), mobile portrait (`390×844`), and mobile landscape (`844×390`) with zero console errors, zero page errors, and zero outer viewport scrolling (`qa-evidence/v1.2/`, `docs/V12_M4_M7_RELEASE_REPORT.md`).
+- **Release Archives**:
+  - `BlinkFireShot-v1.2-CrazyGames-Distribution.zip` (upload-ready `dist/` bundle with `index.html` at root and relative `./assets/...` paths)
+  - `BlinkFireShot-v1.2-Release-Source.zip` (clean reproducible source with canonical `package-lock.json`)
+  - All prior `v1.0` and `v1.1` archives remain preserved untouched.
+
+---
+
 ## v1.1.0 — Two-Mode Consolidation & Achievement-Based Weapon Progression
 
 **Release Version**: `1.1.0`  

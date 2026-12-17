@@ -1,13 +1,20 @@
 import { DEFAULT_WORLD_CONFIG, PROVISIONAL_DEFAULTS } from '../config/provisional-defaults';
 import type {
   ActiveHudSnapshot,
+  ArcadeModeId,
+  DifficultySetting,
   GameplayState,
   LevelDefinition,
   LevelResultSummary,
+  SessionKind,
+  SurvivalModeConfig,
+  SurvivalResultSummary,
   WeaponId,
   WorldConfig,
 } from '../config/types';
+import { computeEffectiveMaxEscapes } from '../data/difficulty';
 import { GRENADE_CONFIG } from '../data/grenades';
+import { getSurvivalModeConfig } from '../data/survival-modes';
 import { STARTING_WEAPON_IDS } from '../data/weapons';
 import { AimController, type AimState } from './aim-controller';
 import { CollisionResolver } from './collision-resolver';
@@ -15,6 +22,7 @@ import { GrenadeManager } from './grenade-manager';
 import { GunController } from './gun-controller';
 import { ProjectileManager } from './projectile-manager';
 import { ScoreManager } from './score-manager';
+import { SurvivalWaveDirector } from './survival-wave-director';
 import { TargetManager } from './target-manager';
 import { WeaponManager } from './weapon-manager';
 
@@ -28,7 +36,8 @@ export type VisualEffectEvent =
   | { type: 'grenade-replenish'; x: number; y: number }
   | { type: 'reload-start'; durationMs: number }
   | { type: 'reload-complete' }
-  | { type: 'escape-alert'; x: number; y: number };
+  | { type: 'escape-alert'; x: number; y: number }
+  | { type: 'wave-advance'; waveNumber: number; label: string };
 
 export interface EngineStepInput {
   moveDirection: number; // -1, 0, +1
@@ -42,6 +51,7 @@ export interface EngineStepInput {
 
 export interface GameplayEngineCallbacks {
   onLevelEnd?: (summary: LevelResultSummary) => void;
+  onSurvivalEnd?: (summary: SurvivalResultSummary) => void;
   onStateChange?: (state: GameplayState) => void;
   onFxEvent?: (fx: VisualEffectEvent) => void;
 }
@@ -63,7 +73,12 @@ export class GameplayEngine {
   public readonly scoring: ScoreManager;
 
   private state: GameplayState = 'Loading';
+  private activeSessionKind: SessionKind = 'campaign';
   private activeLevel: LevelDefinition | null = null;
+  private activeSurvivalConfig: SurvivalModeConfig | null = null;
+  private survivalDirector: SurvivalWaveDirector | null = null;
+  private survivalWaveNumber = 1;
+  private difficulty: DifficultySetting = 'normal';
   private elapsedMs = 0;
   private aimRejectedNoticeMs = 0;
   private errorMessage: string | undefined;
@@ -161,8 +176,35 @@ export class GameplayEngine {
     return this.activeLevel;
   }
 
+  public getActiveSurvivalConfig(): SurvivalModeConfig | null {
+    return this.activeSurvivalConfig;
+  }
+
+  public getSessionKind(): SessionKind {
+    return this.activeSessionKind;
+  }
+
   public getAimState(): AimState {
     return this.currentAimState;
+  }
+
+  public setDifficulty(difficulty: DifficultySetting): void {
+    this.difficulty = difficulty;
+    this.targets.setDifficulty(difficulty);
+  }
+
+  public getDifficulty(): DifficultySetting {
+    return this.difficulty;
+  }
+
+  public getEffectiveMaxEscapes(): number {
+    if (this.activeSurvivalConfig) {
+      return computeEffectiveMaxEscapes(this.activeSurvivalConfig.maxEscapes, this.difficulty, true);
+    }
+    if (this.activeLevel) {
+      return computeEffectiveMaxEscapes(this.activeLevel.objectives.maxEscapes, this.difficulty, false);
+    }
+    return computeEffectiveMaxEscapes(5, this.difficulty, false);
   }
 
   private transitionState(next: GameplayState): void {
@@ -175,8 +217,19 @@ export class GameplayEngine {
     this.callbacks.onFxEvent?.(fx);
   }
 
-  public loadLevel(level: LevelDefinition, selectedWeapon?: WeaponId): void {
+  public loadLevel(
+    level: LevelDefinition,
+    selectedWeapon?: WeaponId,
+    difficulty?: DifficultySetting
+  ): void {
+    if (difficulty) {
+      this.setDifficulty(difficulty);
+    }
+    this.activeSessionKind = 'campaign';
     this.activeLevel = level;
+    this.activeSurvivalConfig = null;
+    this.survivalDirector = null;
+    this.survivalWaveNumber = 1;
     this.levelEndProcessed = false;
     this.elapsedMs = 0;
     this.aimRejectedNoticeMs = 0;
@@ -190,8 +243,9 @@ export class GameplayEngine {
     this.aim.setAimWorldPoint(this.world.width / 2, this.world.height * 0.35);
     this.currentAimState = this.aim.evaluate(this.gun.firingOriginX, this.gun.firingOriginY);
 
-    this.weapons.configureForLevel(level.playerResources.ammoTotal);
+    this.weapons.configureForLevel(level.playerResources.ammoTotal, { infiniteReserve: false });
     this.projectiles.clearAll();
+    this.targets.setDifficulty(this.difficulty);
     this.targets.loadLevel(level);
     this.collisions.reset();
     this.grenades.configureForLevel(level.playerResources.startingGrenades);
@@ -200,8 +254,51 @@ export class GameplayEngine {
     this.transitionState('Ready');
   }
 
+  public loadSurvivalSession(
+    modeId: ArcadeModeId,
+    selectedWeapon?: WeaponId,
+    difficulty?: DifficultySetting
+  ): boolean {
+    const config = getSurvivalModeConfig(modeId);
+    if (!config) {
+      return false;
+    }
+
+    if (difficulty) {
+      this.setDifficulty(difficulty);
+    }
+    this.activeSessionKind = modeId === 'endless-marathon' ? 'endless-marathon' : 'survival-rush';
+    this.activeLevel = null;
+    this.activeSurvivalConfig = config;
+    this.survivalDirector = new SurvivalWaveDirector(config);
+    this.survivalWaveNumber = 1;
+    this.levelEndProcessed = false;
+    this.elapsedMs = 0;
+    this.aimRejectedNoticeMs = 0;
+    this.errorMessage = undefined;
+
+    if (selectedWeapon) {
+      this.weapons.selectWeapon(selectedWeapon);
+    }
+
+    this.gun.reset();
+    this.aim.setAimWorldPoint(this.world.width / 2, this.world.height * 0.35);
+    this.currentAimState = this.aim.evaluate(this.gun.firingOriginX, this.gun.firingOriginY);
+
+    this.weapons.configureForLevel(0, { infiniteReserve: config.infiniteReserveAmmo });
+    this.projectiles.clearAll();
+    this.targets.setDifficulty(this.difficulty);
+    this.targets.configureDynamicMode(config.tiers[0].maxConcurrent);
+    this.collisions.reset();
+    this.grenades.configureForLevel(config.startingGrenades);
+    this.scoring.reset();
+
+    this.transitionState('Ready');
+    return true;
+  }
+
   public startPlaying(): boolean {
-    if (this.state !== 'Ready' || !this.activeLevel) return false;
+    if (this.state !== 'Ready' || (!this.activeLevel && !this.activeSurvivalConfig)) return false;
     this.transitionState('Playing');
     return true;
   }
@@ -247,7 +344,7 @@ export class GameplayEngine {
       this.aim.setAimWorldPoint(input.aimWorldX, input.aimWorldY);
     }
 
-    if (this.state !== 'Playing' || !this.activeLevel) {
+    if (this.state !== 'Playing' || (!this.activeLevel && !this.activeSurvivalConfig)) {
       // Keep aim evaluation synced cleanly for visual barrel preview in Ready only; freeze in Paused
       if (this.state === 'Ready') {
         this.currentAimState = this.aim.evaluate(this.gun.firingOriginX, this.gun.firingOriginY);
@@ -357,6 +454,28 @@ export class GameplayEngine {
       this.emitFx({ type: 'miss-puff', x: missed.x, y: missed.y });
     }
 
+    // 6.5 Feed dynamic mixed-target waves when playing Survival Rush or Endless Marathon
+    if (this.activeSurvivalConfig && this.survivalDirector) {
+      const directorOutcome = this.survivalDirector.update(
+        dtMs,
+        this.elapsedMs / 1000,
+        {
+          accuracyPercent: this.scoring.getAccuracyPercent(),
+          combo: this.scoring.getCombo(),
+          targetsDestroyed: this.scoring.getTargetsDestroyed(),
+        },
+        this.targets
+      );
+      this.survivalWaveNumber = directorOutcome.waveNumber;
+      if (directorOutcome.waveAdvanced) {
+        this.emitFx({
+          type: 'wave-advance',
+          waveNumber: directorOutcome.waveNumber,
+          label: directorOutcome.tierLabel,
+        });
+      }
+    }
+
     // 7. Update targets & record escapes
     const targetUpdate = this.targets.update(dtMs);
     for (const escaped of targetUpdate.escaped) {
@@ -431,8 +550,12 @@ export class GameplayEngine {
       });
     }
 
-    // 10. Evaluate explicit level completion / failure conditions (precedence: completion checked first!)
-    this.evaluateLevelEnd();
+    // 10. Evaluate explicit completion / failure conditions by active session kind
+    if (this.activeSessionKind === 'campaign') {
+      this.evaluateLevelEnd();
+    } else {
+      this.evaluateSurvivalEnd();
+    }
   }
 
   private evaluateLevelEnd(): void {
@@ -448,7 +571,8 @@ export class GameplayEngine {
     }
 
     // Failure checks (explicit & transparent)
-    if (PROVISIONAL_DEFAULTS.failOnMaxEscapes && escaped > lvl.objectives.maxEscapes) {
+    const maxEscapes = this.getEffectiveMaxEscapes();
+    if (PROVISIONAL_DEFAULTS.failOnMaxEscapes && escaped > maxEscapes) {
       this.completeLevel(false, 'escapes');
       return;
     }
@@ -506,17 +630,109 @@ export class GameplayEngine {
     }
   }
 
+  private evaluateSurvivalEnd(): void {
+    if (this.levelEndProcessed || !this.activeSurvivalConfig) return;
+    const cfg = this.activeSurvivalConfig;
+    const escaped = this.scoring.getTargetsEscaped();
+
+    if (escaped > this.getEffectiveMaxEscapes()) {
+      this.completeSurvival(false, 'escapes');
+      return;
+    }
+
+    if (cfg.durationLimitSec !== null && this.elapsedMs / 1000 >= cfg.durationLimitSec) {
+      this.completeSurvival(true);
+    }
+  }
+
+  private completeSurvival(
+    completed: boolean,
+    failureReason?: SurvivalResultSummary['failureReason']
+  ): void {
+    if (this.levelEndProcessed || !this.activeSurvivalConfig) return;
+    this.levelEndProcessed = true;
+
+    this.transitionState(completed ? 'LevelComplete' : 'LevelFailed');
+    const summary = this.scoring.finalizeSurvivalSession({
+      config: this.activeSurvivalConfig,
+      completed,
+      failureReason,
+      durationSec: this.elapsedMs / 1000,
+      waveReached: this.survivalWaveNumber,
+      weaponUsed: this.weapons.getCurrentWeaponId(),
+      timestampMs: this.elapsedMs,
+    });
+
+    this.transitionState('Results');
+    if (summary) {
+      this.callbacks.onSurvivalEnd?.(summary);
+    }
+  }
+
   public getHudSnapshot(): ActiveHudSnapshot {
     const lvl = this.activeLevel;
+    const surv = this.activeSurvivalConfig;
     const weapon = this.weapons.getCurrentWeapon();
     const replenish = this.grenades.getReplenishProgress();
-    const timeLimitSec = lvl?.objectives.timeLimitSec ?? null;
     const elapsedSec = this.elapsedMs / 1000;
+
+    if (surv) {
+      const timeRemainingSec =
+        surv.durationLimitSec !== null ? Math.max(0, surv.durationLimitSec - elapsedSec) : null;
+      return {
+        gameplayState: this.state,
+        sessionKind: this.activeSessionKind,
+        playModeId: surv.modeId,
+        modeDisplayName: surv.displayName,
+        difficulty: this.difficulty,
+        waveNumber: this.survivalWaveNumber,
+        infiniteReserveAmmo: surv.infiniteReserveAmmo,
+        modeId: lvl?.modeId ?? 'animal-kingdom',
+        levelNumber: this.survivalWaveNumber,
+        levelId: surv.modeId,
+        chapterNumber: 1,
+        chapterName: surv.subtitle,
+        chapterLevelNumber: this.survivalWaveNumber,
+        score: this.scoring.getCurrentScore(),
+        combo: this.scoring.getCombo(),
+        bestStreak: this.scoring.getBestStreak(),
+        targetsDestroyed: this.scoring.getTargetsDestroyed(),
+        requiredHits: 0,
+        targetsEscaped: this.scoring.getTargetsEscaped(),
+        maxEscapes: this.getEffectiveMaxEscapes(),
+        magazineAmmo: this.weapons.getMagazineAmmo(),
+        magazineCapacity: weapon.magazineCapacity,
+        reserveAmmo: this.weapons.getReserveAmmo(),
+        isReloading: this.weapons.getIsReloading(),
+        reloadProgress: this.weapons.getReloadProgress(),
+        grenades: this.grenades.getInventory(),
+        maxGrenades: this.grenades.getMaxInventory(),
+        grenadeReplenishProgress: replenish.current,
+        grenadeReplenishThreshold: replenish.threshold,
+        timeRemainingSec,
+        elapsedSec,
+        weaponId: weapon.weaponId,
+        shotsFired: this.scoring.getShotsFired(),
+        individualHits: this.scoring.getIndividualShotHits(),
+        accuracyPercent: this.scoring.getAccuracyPercent(),
+        aimRejectedNotice: this.aimRejectedNoticeMs > 0,
+        errorMessage: this.errorMessage,
+      };
+    }
+
+    const timeLimitSec = lvl?.objectives.timeLimitSec ?? null;
     const timeRemainingSec =
       timeLimitSec !== null ? Math.max(0, timeLimitSec - elapsedSec) : null;
 
     return {
       gameplayState: this.state,
+      sessionKind: 'campaign',
+      playModeId: lvl?.modeId ?? 'animal-kingdom',
+      modeDisplayName:
+        lvl?.modeId === 'fruit-veggie-world' ? 'Fruit & Veggie World' : 'Animal Kingdom',
+      difficulty: this.difficulty,
+      waveNumber: lvl?.levelNumber ?? 1,
+      infiniteReserveAmmo: false,
       modeId: lvl?.modeId ?? 'animal-kingdom',
       levelNumber: lvl?.levelNumber ?? 1,
       levelId: lvl?.levelId ?? 'animal-kingdom-001',
@@ -529,7 +745,7 @@ export class GameplayEngine {
       targetsDestroyed: this.scoring.getTargetsDestroyed(),
       requiredHits: lvl?.objectives.requiredHits ?? 6,
       targetsEscaped: this.scoring.getTargetsEscaped(),
-      maxEscapes: lvl?.objectives.maxEscapes ?? 5,
+      maxEscapes: this.getEffectiveMaxEscapes(),
       magazineAmmo: this.weapons.getMagazineAmmo(),
       magazineCapacity: weapon.magazineCapacity,
       reserveAmmo: this.weapons.getReserveAmmo(),

@@ -18,11 +18,30 @@ export interface CollisionHitRecord {
  *  - One projectile can register NO MORE THAN ONE target hit (BFS-009)
  *  - Repeated collision callbacks for the same shotId cannot award duplicate score (BFS-010)
  */
+const MAX_TRACKED_COLLISION_SHOTS = 1024;
+const PRUNED_COLLISION_SHOTS = 512;
+
 export class CollisionResolver {
   private readonly processedShotIds = new Set<string>();
 
   public reset(): void {
     this.processedShotIds.clear();
+  }
+
+  public getTrackedShotIdCount(): number {
+    return this.processedShotIds.size;
+  }
+
+  private trackShotId(shotId: string): void {
+    this.processedShotIds.add(shotId);
+    if (this.processedShotIds.size > MAX_TRACKED_COLLISION_SHOTS) {
+      let removeCount = this.processedShotIds.size - PRUNED_COLLISION_SHOTS;
+      for (const key of this.processedShotIds) {
+        if (removeCount <= 0) break;
+        this.processedShotIds.delete(key);
+        removeCount -= 1;
+      }
+    }
   }
 
   public resolveProjectileTargetCollision(
@@ -43,7 +62,7 @@ export class CollisionResolver {
     }
 
     // Lock shotId and projectile BEFORE mutating target to ensure strict idempotency
-    this.processedShotIds.add(projectile.shotId);
+    this.trackShotId(projectile.shotId);
     projectile.hasHitTarget = true;
     projectile.active = false;
 

@@ -1,7 +1,9 @@
+import { DIFFICULTY_PRESETS } from '../data/difficulty';
 import { GRENADE_CONFIG } from '../data/grenades';
 import { ALL_LEGACY_LEVEL_MAPPINGS } from '../data/level-migration-map';
 import { ALL_LEVELS, LEVELS_BY_MODE } from '../data/levels';
 import { CHAPTERS_BY_MODE, GAME_MODES, MODE_IDS } from '../data/modes';
+import { ENDLESS_MARATHON_CONFIG, SURVIVAL_RUSH_CONFIG } from '../data/survival-modes';
 import { TARGET_CATALOG, TARGET_MAP } from '../data/targets';
 import { STARTING_WEAPON_IDS, WEAPON_CATALOG } from '../data/weapons';
 
@@ -18,7 +20,7 @@ export interface ConfigValidationResult {
 }
 
 /**
- * Validates all BlinkFireShot v1.1 data definitions on startup before gameplay begins.
+ * Validates all BlinkFireShot v1.1 + v1.2 active data definitions on startup before gameplay begins.
  */
 export function validateConfigurations(): ConfigValidationResult {
   const errors: string[] = [];
@@ -52,6 +54,57 @@ export function validateConfigurations(): ConfigValidationResult {
 
   if (GRENADE_CONFIG.maximumInventory !== 5) {
     errors.push(`Grenade maximum inventory must be 5, found ${GRENADE_CONFIG.maximumInventory}.`);
+  }
+
+  // Verify M4 difficulty presets (normal must remain exact 1.0x / 0 baseline)
+  if (
+    DIFFICULTY_PRESETS.normal.targetSpeedMultiplier !== 1.0 ||
+    DIFFICULTY_PRESETS.normal.campaignEscapeDelta !== 0 ||
+    DIFFICULTY_PRESETS.normal.survivalEscapeDelta !== 0
+  ) {
+    errors.push('Normal difficulty preset must match exact 1.0x / 0 frozen baseline.');
+  }
+  if (
+    !(DIFFICULTY_PRESETS.easy.targetSpeedMultiplier < DIFFICULTY_PRESETS.normal.targetSpeedMultiplier) ||
+    !(DIFFICULTY_PRESETS.hard.targetSpeedMultiplier > DIFFICULTY_PRESETS.normal.targetSpeedMultiplier)
+  ) {
+    errors.push('Difficulty preset speed ordering must satisfy easy < normal < hard.');
+  }
+
+  // Verify Survival Rush & Endless Marathon configuration invariants (M2–M3)
+  if (SURVIVAL_RUSH_CONFIG.durationLimitSec !== 300) {
+    errors.push(`Survival Rush durationLimitSec must be 300, found ${SURVIVAL_RUSH_CONFIG.durationLimitSec}.`);
+  }
+  if (SURVIVAL_RUSH_CONFIG.maxEscapes !== 15) {
+    errors.push(`Survival Rush maxEscapes must be 15, found ${SURVIVAL_RUSH_CONFIG.maxEscapes}.`);
+  }
+  if (SURVIVAL_RUSH_CONFIG.startingGrenades > GRENADE_CONFIG.maximumInventory) {
+    errors.push(`Survival Rush startingGrenades exceeds grenade inventory cap of 5.`);
+  }
+  if (!SURVIVAL_RUSH_CONFIG.infiniteReserveAmmo) {
+    errors.push(`Survival Rush must enforce infiniteReserveAmmo=true with 12-round reloads.`);
+  }
+  if (SURVIVAL_RUSH_CONFIG.completionBonusPoints !== 500) {
+    errors.push(`Survival Rush completionBonusPoints must be 500.`);
+  }
+  if (SURVIVAL_RUSH_CONFIG.tiers.length !== 5) {
+    errors.push(`Survival Rush expected 5 difficulty tiers, found ${SURVIVAL_RUSH_CONFIG.tiers.length}.`);
+  }
+
+  if (ENDLESS_MARATHON_CONFIG.durationLimitSec !== null) {
+    errors.push(`Endless Marathon durationLimitSec must be null.`);
+  }
+  if (ENDLESS_MARATHON_CONFIG.maxEscapes !== 12) {
+    errors.push(`Endless Marathon maxEscapes must be 12, found ${ENDLESS_MARATHON_CONFIG.maxEscapes}.`);
+  }
+  if (ENDLESS_MARATHON_CONFIG.waveIntervalSec !== 45) {
+    errors.push(`Endless Marathon waveIntervalSec must be 45, found ${ENDLESS_MARATHON_CONFIG.waveIntervalSec}.`);
+  }
+  if (ENDLESS_MARATHON_CONFIG.startingGrenades > GRENADE_CONFIG.maximumInventory) {
+    errors.push(`Endless Marathon startingGrenades exceeds grenade inventory cap of 5.`);
+  }
+  if (!ENDLESS_MARATHON_CONFIG.infiniteReserveAmmo) {
+    errors.push(`Endless Marathon must enforce infiniteReserveAmmo=true with 12-round reloads.`);
   }
 
   if (ALL_LEVELS.length !== 500) {

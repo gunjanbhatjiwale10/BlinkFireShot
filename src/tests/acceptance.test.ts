@@ -3,7 +3,13 @@ import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { AudioManager } from '../audio/audio-manager';
 import { DEFAULT_WORLD_CONFIG } from '../config/provisional-defaults';
-import type { LevelResultSummary, ModeId, SpawnDirection } from '../config/types';
+import {
+  APP_VERSION,
+  SAVE_SCHEMA_VERSION,
+  type LevelResultSummary,
+  type ModeId,
+  type SpawnDirection,
+} from '../config/types';
 import { validateConfigurations } from '../config/validator';
 import { ALL_LEVELS, getLevelDefinition } from '../data/levels';
 import { MODES } from '../data/modes';
@@ -706,7 +712,7 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
 
     const migrated = await mgr.initializePersistence('standalone', null);
     expect(migrated.mode).toBe('standalone');
-    expect(migrated.data.schemaVersion).toBe(2);
+    expect(migrated.data.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(migrated.data.highestGlobalLevelCompleted).toBe(14);
 
     await mgr.saveActive(migrated.data);
@@ -1020,8 +1026,11 @@ describe('BlinkFireShot RC1 Verification & Acceptance Suite', () => {
     expect(readme).toContain('Progress Save');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8'));
+    const pkgLock = JSON.parse(fs.readFileSync(path.join(rootDir, 'package-lock.json'), 'utf-8'));
     expect(pkg.name).toBe('blinkfireshot');
-    expect(pkg.version).toBe('1.0.0');
+    expect(pkg.version).toBe(APP_VERSION);
+    expect(pkgLock.version).toBe(APP_VERSION);
+    expect(pkgLock.packages[''].version).toBe(APP_VERSION);
     expect(pkg.dependencies.phaser).toBe('^4.3.0');
 
     for (const lvl of ALL_LEVELS) {

@@ -2,11 +2,17 @@ import { AudioManager } from '../audio/audio-manager';
 import { DEFAULT_WORLD_CONFIG } from '../config/provisional-defaults';
 import type {
   ActiveHudSnapshot,
+  ArcadeModeId,
+  ControlInputMode,
   LevelResultSummary,
   ModeId,
+  MotionCapabilityStatus,
+  MotionRuntimeSnapshot,
   PlayerSettings,
-  SaveDataV1,
+  PlayModeId,
+  SaveDataV3,
   ScreenId,
+  SurvivalResultSummary,
   WeaponId,
 } from '../config/types';
 import { validateConfigurations } from '../config/validator';
@@ -33,6 +39,10 @@ import {
   type PlatformSdkState,
 } from '../platform/crazygames-adapter';
 import { GameplayEngine, type VisualEffectEvent } from '../systems/gameplay-engine';
+import {
+  MotionInputController,
+  type MotionHostEnvironment,
+} from '../systems/motion-input-controller';
 import { ProgressionManager } from '../systems/progression-manager';
 
 export interface AppStateSnapshot {
@@ -50,17 +60,21 @@ export interface AppStateSnapshot {
   sdkEnvironment: PlatformEnvironment;
   platformDeviceType: PlatformDeviceType;
   platformMuteAudio: boolean;
-  save: SaveDataV1;
+  save: SaveDataV3;
   selectedMode: ModeId;
+  selectedPlayMode: PlayModeId;
   selectedLevelNumber: number;
   hud: ActiveHudSnapshot;
+  motionRuntime: MotionRuntimeSnapshot;
   lastResult: LevelResultSummary | null;
+  lastSurvivalResult: SurvivalResultSummary | null;
   pendingWeaponReveals: Array<{ weaponId: WeaponId; achievementId: string }>;
 }
 
 export interface GameStoreOptions {
   storage?: StorageLike | null;
   platform?: CrazyGamesAdapter;
+  motionHost?: MotionHostEnvironment;
   /** Debounce delay for frequent settings updates (default 400ms; set 0 in tests if needed). */
   settingsSaveDebounceMs?: number;
 }
@@ -77,6 +91,7 @@ export class GameStore {
   public readonly audio: AudioManager;
   public readonly platform: CrazyGamesAdapter;
   public readonly engine: GameplayEngine;
+  public readonly motionController: MotionInputController;
   public readonly mobileInput: MobileInputState = {
     leftHeld: false,
     rightHeld: false,
@@ -92,7 +107,7 @@ export class GameStore {
   private bootstrapPromise: Promise<void> | null = null;
   private saveSequence = 0;
   private settingsSaveDebounceMs: number;
-  private pendingDebouncedSave: SaveDataV1 | null = null;
+  private pendingDebouncedSave: SaveDataV3 | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Guards against sending gameplayStop merely on passive focus/tab visibility loss */
   private suppressNextStopNotification = false;
@@ -109,15 +124,21 @@ export class GameStore {
     // Start with clean in-memory defaults until bootstrap() determines the authoritative persistence environment
     const initialSave = createFreshSaveData();
     this.audio.applySettings(initialSave.settings);
+    this.motionController = new MotionInputController(
+      initialSave.settings.motionControls,
+      options?.motionHost
+    );
 
     this.engine = new GameplayEngine(
       initialSave.unlockedWeapons,
       initialSave.selectedWeapon,
       DEFAULT_WORLD_CONFIG
     );
+    this.engine.setDifficulty(initialSave.settings.difficulty);
 
     this.engine.setCallbacks({
       onLevelEnd: (summary) => this.handleLevelEnd(summary),
+      onSurvivalEnd: (summary) => this.handleSurvivalEnd(summary),
       onStateChange: (state) => {
         if (state === 'Playing') {
           this.suppressNextStopNotification = false;
@@ -157,11 +178,30 @@ export class GameStore {
       platformMuteAudio: this.platform.platformMuteAudio,
       save: initialSave,
       selectedMode: 'animal-kingdom',
+      selectedPlayMode: 'animal-kingdom',
       selectedLevelNumber: 1,
       hud: this.engine.getHudSnapshot(),
+      motionRuntime: this.motionController.getSnapshot(),
       lastResult: null,
+      lastSurvivalResult: null,
       pendingWeaponReveals: [],
     };
+
+    let lastStatus = this.snapshot.motionRuntime.status;
+    this.motionController.subscribe(() => {
+      const nextMotion = this.motionController.getSnapshot();
+      const statusChanged = nextMotion.status !== lastStatus;
+      lastStatus = nextMotion.status;
+      if (statusChanged || this.snapshot.screen === 'settings') {
+        this.snapshot = {
+          ...this.snapshot,
+          motionRuntime: nextMotion,
+        };
+        for (const listener of this.listeners) {
+          listener();
+        }
+      }
+    });
   }
 
   public setFxListener(cb: ((fx: VisualEffectEvent) => void) | null): void {
@@ -192,6 +232,7 @@ export class GameStore {
       platformSyncStatus: this.saveManager.getSyncStatus(),
       corruptPlatformSaveDetected: this.saveManager.isCorruptPlatformSaveProtected(),
       hud: this.engine.getHudSnapshot(),
+      motionRuntime: this.motionController.getSnapshot(),
     };
     for (const listener of this.listeners) {
       listener();
@@ -279,7 +320,8 @@ export class GameStore {
     const preloadLevel = this.snapshot.save.modes[preloadMode].highestUnlockedLevel;
     this.engine.loadLevel(
       getLevelDefinition(preloadMode, preloadLevel),
-      this.snapshot.save.selectedWeapon
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
     );
 
     // 3. Emit loadingStop ONLY after SDK init and authoritative save load complete
@@ -309,6 +351,8 @@ export class GameStore {
   private applyLoadedSave(loadOutcome: SaveLoadOutcome): void {
     this.audio.applySettings(loadOutcome.data.settings);
     this.audio.setPlatformMute(this.platform.platformMuteAudio);
+    this.engine.setDifficulty(loadOutcome.data.settings.difficulty);
+    this.motionController.updateSettings(loadOutcome.data.settings.motionControls);
     this.engine.weapons.setUnlockedWeapons(loadOutcome.data.unlockedWeapons);
     this.engine.weapons.selectWeapon(loadOutcome.data.selectedWeapon);
     this.snapshot = {
@@ -321,6 +365,7 @@ export class GameStore {
       platformSyncStatus: loadOutcome.syncStatus,
       corruptPlatformSaveDetected: loadOutcome.corruptPlatformSaveDetected,
       selectedLevelNumber: loadOutcome.data.modes[this.snapshot.selectedMode].highestUnlockedLevel,
+      motionRuntime: this.motionController.getSnapshot(),
     };
   }
 
@@ -332,6 +377,7 @@ export class GameStore {
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', this.handlePageHide);
     }
+    this.motionController.dispose();
     this.platform.dispose();
     this.audio.dispose();
   }
@@ -366,7 +412,7 @@ export class GameStore {
    * - Critical checkpoints (level end, weapon select) flush immediately.
    * - Frequent settings edits (slider drags) can debounce to avoid excessive Data Module writes.
    */
-  private persistSave(updatedSave: SaveDataV1, options?: { debounce?: boolean }): void {
+  private persistSave(updatedSave: SaveDataV3, options?: { debounce?: boolean }): void {
     this.snapshot = {
       ...this.snapshot,
       save: updatedSave,
@@ -400,7 +446,7 @@ export class GameStore {
     return this.executeSaveWrite(payload);
   }
 
-  private async executeSaveWrite(updatedSave: SaveDataV1): Promise<SaveWriteOutcome> {
+  private async executeSaveWrite(updatedSave: SaveDataV3): Promise<SaveWriteOutcome> {
     const seq = ++this.saveSequence;
     const res = await this.saveManager.saveActive(updatedSave);
     if (seq === this.saveSequence) {
@@ -461,13 +507,41 @@ export class GameStore {
     this.platform.notifyGameplayStop();
     this.audio.stopMusic();
     this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
-    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+    this.engine.loadLevel(
+      levelDef,
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
+    );
 
     this.snapshot = {
       ...this.snapshot,
       selectedMode: modeId,
+      selectedPlayMode: modeId,
       selectedLevelNumber: highestUnlocked,
       lastResult: null,
+      lastSurvivalResult: null,
+    };
+    this.emitChange();
+  }
+
+  /** Previews a survival arcade mode in Ready state behind the floating menu. */
+  public previewSurvivalMode(modeId: ArcadeModeId): void {
+    this.audio.playUiClick();
+    this.platform.notifyGameplayStop();
+    this.audio.stopMusic();
+    this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
+    const loaded = this.engine.loadSurvivalSession(
+      modeId,
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
+    );
+    if (!loaded) return;
+
+    this.snapshot = {
+      ...this.snapshot,
+      selectedPlayMode: modeId,
+      lastResult: null,
+      lastSurvivalResult: null,
     };
     this.emitChange();
   }
@@ -484,17 +558,49 @@ export class GameStore {
 
     this.audio.playUiClick();
     this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
-    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+    this.engine.loadLevel(
+      levelDef,
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
+    );
     this.modalReturnScreen = 'gameplay';
 
     this.snapshot = {
       ...this.snapshot,
       selectedMode: targetMode,
+      selectedPlayMode: targetMode,
       selectedLevelNumber: targetLevel,
       lastResult: null,
+      lastSurvivalResult: null,
       screen: 'gameplay',
     };
     this.engine.startPlaying();
+    this.emitChange();
+  }
+
+  /** Launches Survival Rush directly into live gameplay (autoPlay = true) or Ready briefing (autoPlay = false). */
+  public launchSurvivalMode(modeId: ArcadeModeId, autoPlay = false): void {
+    this.audio.playUiClick();
+    this.platform.notifyGameplayStop();
+    this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
+    const loaded = this.engine.loadSurvivalSession(
+      modeId,
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
+    );
+    if (!loaded) return;
+
+    this.modalReturnScreen = 'gameplay';
+    this.snapshot = {
+      ...this.snapshot,
+      selectedPlayMode: modeId,
+      lastResult: null,
+      lastSurvivalResult: null,
+      screen: 'gameplay',
+    };
+    if (autoPlay) {
+      this.engine.startPlaying();
+    }
     this.emitChange();
   }
 
@@ -503,11 +609,18 @@ export class GameStore {
     const highestUnlocked = this.snapshot.save.modes[modeId].highestUnlockedLevel;
     const levelDef = getLevelDefinition(modeId, highestUnlocked);
     this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
-    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+    this.engine.loadLevel(
+      levelDef,
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
+    );
     this.snapshot = {
       ...this.snapshot,
       selectedMode: modeId,
+      selectedPlayMode: modeId,
       selectedLevelNumber: highestUnlocked,
+      lastResult: null,
+      lastSurvivalResult: null,
       screen: 'levels',
     };
     this.emitChange();
@@ -521,14 +634,20 @@ export class GameStore {
     this.audio.playUiClick();
     this.platform.notifyGameplayStop();
     this.engine.weapons.setUnlockedWeapons(this.snapshot.save.unlockedWeapons);
-    this.engine.loadLevel(levelDef, this.snapshot.save.selectedWeapon);
+    this.engine.loadLevel(
+      levelDef,
+      this.snapshot.save.selectedWeapon,
+      this.snapshot.save.settings.difficulty
+    );
     this.modalReturnScreen = 'gameplay';
 
     this.snapshot = {
       ...this.snapshot,
       selectedMode: modeId,
+      selectedPlayMode: modeId,
       selectedLevelNumber: safeLevel,
       lastResult: null,
+      lastSurvivalResult: null,
       screen: 'gameplay',
     };
     this.emitChange();
@@ -555,6 +674,11 @@ export class GameStore {
   }
 
   public restartCurrentLevel(): void {
+    const kind = this.engine.getSessionKind();
+    if (kind !== 'campaign') {
+      this.launchSurvivalMode(kind, false);
+      return;
+    }
     this.launchLevel(this.snapshot.selectedMode, this.snapshot.selectedLevelNumber);
   }
 
@@ -589,7 +713,7 @@ export class GameStore {
     if (!ok) return false;
 
     this.audio.playUiClick();
-    const updatedSave: SaveDataV1 = {
+    const updatedSave: SaveDataV3 = {
       ...this.snapshot.save,
       selectedWeapon: weaponId,
     };
@@ -609,18 +733,71 @@ export class GameStore {
       }
     }
 
+    const nextMotion = sanitizedPatch.motionControls
+      ? {
+          ...this.snapshot.save.settings.motionControls,
+          ...sanitizedPatch.motionControls,
+        }
+      : this.snapshot.save.settings.motionControls;
+
     const nextSettings: PlayerSettings = {
       ...this.snapshot.save.settings,
       ...sanitizedPatch,
+      motionControls: nextMotion,
     };
     this.audio.applySettings(nextSettings);
     this.audio.setPlatformMute(this.platform.platformMuteAudio);
-    const updatedSave: SaveDataV1 = {
+    this.engine.setDifficulty(nextSettings.difficulty);
+    this.motionController.updateSettings(nextSettings.motionControls);
+
+    const updatedSave: SaveDataV3 = {
       ...this.snapshot.save,
       settings: nextSettings,
     };
     // Debounce frequent settings slider updates to avoid excessive Data Module writes
     this.persistSave(updatedSave, { debounce: true });
+  }
+
+  public async setMotionControlMode(mode: ControlInputMode): Promise<MotionCapabilityStatus> {
+    const nextMotion = {
+      ...this.snapshot.save.settings.motionControls,
+      controlMode: mode,
+    };
+    this.updateSettings({ motionControls: nextMotion });
+    if (mode === 'motion') {
+      return this.motionController.requestPermissionAndStart();
+    }
+    return this.motionController.getSnapshot().status;
+  }
+
+  public async enableAndCalibrateMotion(): Promise<MotionCapabilityStatus> {
+    const nextMotion = {
+      ...this.snapshot.save.settings.motionControls,
+      controlMode: 'motion' as ControlInputMode,
+    };
+    this.updateSettings({ motionControls: nextMotion });
+    const status = await this.motionController.requestPermissionAndStart();
+    const offset = this.motionController.calibrateZero();
+    this.updateSettings({
+      motionControls: {
+        ...this.snapshot.save.settings.motionControls,
+        controlMode: 'motion',
+        calibrationOffsetDeg: offset,
+      },
+    });
+    return status;
+  }
+
+  public calibrateMotionTilt(): number {
+    this.audio.playUiClick();
+    const offset = this.motionController.calibrateZero();
+    this.updateSettings({
+      motionControls: {
+        ...this.snapshot.save.settings.motionControls,
+        calibrationOffsetDeg: offset,
+      },
+    });
+    return offset;
   }
 
   /**
@@ -641,15 +818,23 @@ export class GameStore {
       const fresh = outcome.data;
       this.audio.applySettings(fresh.settings);
       this.audio.setPlatformMute(this.platform.platformMuteAudio);
+      this.engine.setDifficulty(fresh.settings.difficulty);
+      this.motionController.updateSettings(fresh.settings.motionControls);
       this.engine.weapons.setUnlockedWeapons(fresh.unlockedWeapons);
       this.engine.weapons.selectWeapon(fresh.selectedWeapon);
-      this.engine.loadLevel(getLevelDefinition('animal-kingdom', 1), fresh.selectedWeapon);
+      this.engine.loadLevel(
+        getLevelDefinition('animal-kingdom', 1),
+        fresh.selectedWeapon,
+        fresh.settings.difficulty
+      );
       this.snapshot = {
         ...this.snapshot,
         save: fresh,
         selectedMode: 'animal-kingdom',
+        selectedPlayMode: 'animal-kingdom',
         selectedLevelNumber: 1,
         lastResult: null,
+        lastSurvivalResult: null,
         pendingWeaponReveals: [],
         saveWarning: outcome.warning ?? null,
         saveStorageStatus: outcome.storageStatus,
@@ -700,9 +885,31 @@ export class GameStore {
     this.snapshot = {
       ...this.snapshot,
       lastResult: enrichedResult,
+      lastSurvivalResult: null,
       pendingWeaponReveals: [...this.snapshot.pendingWeaponReveals, ...newReveals],
     };
     // Level completion/failure is a critical checkpoint -> flush immediately
+    this.persistSave(updatedSave, { debounce: false });
+  }
+
+  private handleSurvivalEnd(summary: SurvivalResultSummary): void {
+    if (summary.completed) {
+      this.audio.playLevelComplete();
+      this.platform.notifyHappytime();
+    } else {
+      this.audio.playLevelFail();
+    }
+
+    const { updatedSave, enrichedResult } = this.progression.applySurvivalResult(
+      this.snapshot.save,
+      summary
+    );
+
+    this.snapshot = {
+      ...this.snapshot,
+      lastResult: null,
+      lastSurvivalResult: enrichedResult,
+    };
     this.persistSave(updatedSave, { debounce: false });
   }
 }

@@ -2,6 +2,8 @@ import type {
   LevelResultSummary,
   ModeId,
   SaveDataV2,
+  SurvivalModeRecord,
+  SurvivalResultSummary,
   WeaponId,
 } from '../config/types';
 import {
@@ -11,10 +13,16 @@ import {
 } from '../data/achievements';
 import { pad3 } from '../data/level-migration-map';
 import { STARTING_WEAPON_IDS } from '../data/weapons';
+import { createEmptySurvivalRecords } from '../persistence/save-schema';
 
 export interface ProgressionUpdateOutcome {
   updatedSave: SaveDataV2;
   enrichedResult: LevelResultSummary;
+}
+
+export interface SurvivalProgressionOutcome {
+  updatedSave: SaveDataV2;
+  enrichedResult: SurvivalResultSummary;
 }
 
 export function getCanonicalLevelKey(modeId: ModeId, levelNumber: number): string {
@@ -174,5 +182,54 @@ export class ProgressionManager {
     };
 
     return { updatedSave: save, enrichedResult };
+  }
+
+  /**
+   * Isolated survival progression update:
+   * Updates ONLY save.survivalRecords.<survivalRush|endlessMarathon>.
+   * Strictly NEVER mutates campaign modes, highestGlobalLevelCompleted,
+   * qualifyingLevels85/90, campaign lifetimeStats, or campaign achievements.
+   */
+  public applySurvivalResult(
+    currentSave: SaveDataV2,
+    result: SurvivalResultSummary
+  ): SurvivalProgressionOutcome {
+    const save: SaveDataV2 = structuredClone(currentSave);
+    if (!save.survivalRecords) {
+      save.survivalRecords = createEmptySurvivalRecords();
+    }
+
+    const recordKey =
+      result.modeId === 'endless-marathon' ? 'endlessMarathon' : 'survivalRush';
+    const prev: SurvivalModeRecord = save.survivalRecords[recordKey];
+    const previousBestScore = prev.bestScore;
+    const isNewPersonalBest = result.finalScore > previousBestScore;
+
+    save.survivalRecords[recordKey] = {
+      runsPlayed: prev.runsPlayed + 1,
+      completions: prev.completions + (result.completed ? 1 : 0),
+      bestScore: Math.max(prev.bestScore, result.finalScore),
+      bestWave: Math.max(prev.bestWave, result.waveReached),
+      bestTargetsDestroyed: Math.max(prev.bestTargetsDestroyed, result.targetsDestroyed),
+      bestAccuracy:
+        result.shotsFired > 0
+          ? Math.max(prev.bestAccuracy, result.accuracyPercent)
+          : prev.bestAccuracy,
+      bestStreak: Math.max(prev.bestStreak, result.bestStreak),
+      longestDurationSec: Math.max(prev.longestDurationSec, result.durationSec),
+      totalScore: prev.totalScore + result.finalScore,
+      totalTargetsDestroyed: prev.totalTargetsDestroyed + result.targetsDestroyed,
+      totalPlayTimeSec: Number((prev.totalPlayTimeSec + result.durationSec).toFixed(1)),
+      lastPlayedAt: new Date().toISOString(),
+    };
+
+    return {
+      updatedSave: save,
+      enrichedResult: {
+        ...result,
+        isNewPersonalBest,
+        previousBestScore,
+      },
+    };
   }
 }

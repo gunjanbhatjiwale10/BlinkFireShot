@@ -12,8 +12,10 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../../data/achievements';
+import { getDifficultyPreset } from '../../data/difficulty';
 import { getLevelDefinition } from '../../data/levels';
 import { MODE_MAP } from '../../data/modes';
+import { ENDLESS_MARATHON_CONFIG, SURVIVAL_RUSH_CONFIG } from '../../data/survival-modes';
 import { WEAPON_MAP, WEAPONS } from '../../data/weapons';
 import { mountPhaserGame, type PhaserMountHandle } from '../../game/phaser-bootstrap';
 import { gameStore, type AppStateSnapshot } from '../../state/game-store';
@@ -28,6 +30,26 @@ const FAILURE_REASON_LABELS: Record<string, string> = {
   'ammo-exhausted': 'All ammunition and grenades were expended.',
   'targets-depleted': 'Not enough remaining targets to meet the required quota.',
 };
+
+function formatClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.ceil(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function formatElapsedClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (hours > 0) {
+    return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs
+      .toString()
+      .padStart(2, '0')}`;
+  }
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
 
 export function GameplayScreen({ state }: GameplayScreenProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -75,6 +97,7 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
       engine: gameStore.engine,
       audio: gameStore.audio,
       mobileInput: gameStore.mobileInput,
+      getMotionMoveDirection: () => gameStore.motionController.getMoveDirection(),
       getSettings: () => gameStore.getSnapshot().save.settings,
       getTouchControlsVisible: () => showTouchControlsRef.current,
       onPauseToggle: () => {
@@ -100,15 +123,23 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
     };
   }, []);
 
-  const { hud, lastResult, save } = state;
+  const { hud, lastResult, lastSurvivalResult, save } = state;
   const isGameplayScreen = state.screen === 'gameplay';
+  const isSurvivalSession = hud.sessionKind !== 'campaign';
+  const isEndlessSession = hud.playModeId === 'endless-marathon';
+  const activeSurvivalConfig = isEndlessSession ? ENDLESS_MARATHON_CONFIG : SURVIVAL_RUSH_CONFIG;
   const mode = MODE_MAP[hud.modeId];
   const levelDef = getLevelDefinition(hud.modeId, hud.levelNumber);
   const activeWeapon = WEAPON_MAP[hud.weaponId];
+  const activeDifficulty = getDifficultyPreset(hud.difficulty);
   const isMuted = state.platformMuteAudio || (save.settings.sfxMuted && save.settings.musicMuted);
 
-  // Saved personal best for the active level + live surpassing detection
-  const savedLevelBest = save.modes[hud.modeId].completedLevels[hud.levelNumber]?.bestScore ?? 0;
+  // Saved personal best for the active level OR isolated Survival mode + live surpassing detection
+  const savedLevelBest = isEndlessSession
+    ? save.survivalRecords?.endlessMarathon.bestScore ?? 0
+    : isSurvivalSession
+    ? save.survivalRecords?.survivalRush.bestScore ?? 0
+    : save.modes[hud.modeId].completedLevels[hud.levelNumber]?.bestScore ?? 0;
   const effectiveBest = Math.max(savedLevelBest, hud.score);
   const isBeatingBest = hud.score > 0 && hud.score > savedLevelBest;
 
@@ -142,23 +173,46 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
               <span className="hidden md:inline font-medium">Menu</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => gameStore.navigate('levels')}
-              title="Browse chapters & levels"
-              className="inline-flex items-center hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <span className="font-display font-bold text-slate-50">{mode.displayName}</span>
-              <span className="hidden lg:inline text-slate-400 mx-1">· Ch {hud.chapterNumber}</span>
-              <span className="text-slate-500 mx-1">·</span>
-              <span className="font-mono font-semibold tabular-nums text-amber-400">
-                L{hud.levelNumber}
-              </span>
-            </button>
+            {isSurvivalSession ? (
+              <button
+                type="button"
+                onClick={() => gameStore.navigate('modes')}
+                title="Browse Worlds & Arcade Modes"
+                className={`inline-flex items-center transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isEndlessSession ? 'hover:text-violet-300' : 'hover:text-orange-300'
+                }`}
+              >
+                <span className="font-display font-bold text-slate-50">{hud.modeDisplayName}</span>
+                <span className="text-slate-500 mx-1">·</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    isEndlessSession ? 'text-violet-300' : 'text-orange-300'
+                  }`}
+                >
+                  {isEndlessSession ? `Wave ${hud.waveNumber}` : `Wave ${hud.waveNumber}/10`}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => gameStore.navigate('levels')}
+                title="Browse chapters & levels"
+                className="inline-flex items-center hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="font-display font-bold text-slate-50">{mode.displayName}</span>
+                <span className="hidden lg:inline text-slate-400 mx-1">· Ch {hud.chapterNumber}</span>
+                <span className="text-slate-500 mx-1">·</span>
+                <span className="font-mono font-semibold tabular-nums text-amber-400">
+                  L{hud.levelNumber}
+                </span>
+              </button>
+            )}
 
             <div className="flex items-center gap-2 sm:gap-3 font-mono tabular-nums text-[11px] sm:text-xs">
               <span className="text-emerald-400 font-semibold whitespace-nowrap">
-                Tag {hud.targetsDestroyed}/{hud.requiredHits}
+                {isSurvivalSession
+                  ? `Tag ${hud.targetsDestroyed}`
+                  : `Tag ${hud.targetsDestroyed}/${hud.requiredHits}`}
               </span>
               <span
                 className={`whitespace-nowrap ${
@@ -169,15 +223,27 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
               >
                 Esc {hud.targetsEscaped}/{hud.maxEscapes}
               </span>
-              {hud.timeRemainingSec !== null && (
+              {hud.timeRemainingSec !== null ? (
                 <span
                   className={`whitespace-nowrap ${
-                    hud.timeRemainingSec <= 10 ? 'text-red-400 font-bold' : 'text-slate-300'
+                    hud.timeRemainingSec <= 10
+                      ? 'text-red-400 font-bold'
+                      : isSurvivalSession && hud.timeRemainingSec <= 30
+                      ? 'text-amber-300 font-bold'
+                      : isSurvivalSession
+                      ? 'text-orange-200 font-bold'
+                      : 'text-slate-300'
                   }`}
                 >
-                  {Math.ceil(hud.timeRemainingSec)}s
+                  {isSurvivalSession
+                    ? formatClock(hud.timeRemainingSec)
+                    : `${Math.ceil(hud.timeRemainingSec)}s`}
                 </span>
-              )}
+              ) : isSurvivalSession ? (
+                <span className="whitespace-nowrap text-violet-200 font-bold">
+                  {formatElapsedClock(hud.elapsedSec)}
+                </span>
+              ) : null}
             </div>
           </div>
 
@@ -241,6 +307,8 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
               <span>
                 {hud.isReloading
                   ? `Reload ${Math.round(hud.reloadProgress * 100)}%`
+                  : hud.infiniteReserveAmmo
+                  ? `${hud.magazineAmmo}/${hud.magazineCapacity} (∞)`
                   : `${hud.magazineAmmo}/${hud.magazineCapacity} (${hud.reserveAmmo})`}
               </span>
             </button>
@@ -416,77 +484,186 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
       {isGameplayScreen && hud.gameplayState === 'Ready' && (
         <div className="absolute inset-0 bg-slate-950/76 flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
           <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display text-lg sm:text-2xl font-extrabold text-slate-50">
-                Level {levelDef.levelNumber} Briefing
-              </h2>
-              <p className="text-xs font-semibold text-amber-400">
-                {mode.displayName} · Ch {levelDef.chapterNumber}: {levelDef.chapterName}
-              </p>
-            </div>
-            <p className="mt-1 text-xs sm:text-sm text-slate-300">{levelDef.balanceMetadata.notes}</p>
+            {isSurvivalSession ? (
+              <>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-display text-lg sm:text-2xl font-extrabold text-slate-50">
+                    {activeSurvivalConfig.displayName} Briefing
+                  </h2>
+                  <p
+                    className={`text-xs font-semibold ${
+                      isEndlessSession ? 'text-violet-300' : 'text-orange-400'
+                    }`}
+                  >
+                    {isEndlessSession
+                      ? 'Unlimited Endurance · 45s or 20 Tags / Wave'
+                      : '5:00 Timed Mixed-Target Challenge'}
+                  </p>
+                </div>
+                <p className="mt-1 text-xs sm:text-sm text-slate-300">
+                  {activeSurvivalConfig.description}
+                </p>
 
-            <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-950/60 border border-slate-800 rounded-lg p-2.5 sm:p-3">
-              <div>
-                <span className="text-slate-400">Objective</span>
-                <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-emerald-400">
-                  Tag {levelDef.objectives.requiredHits} Targets
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-400">Failure Limits</span>
-                <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-slate-100">
-                  {levelDef.objectives.maxEscapes} Esc · {levelDef.objectives.timeLimitSec}s
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-400">Resources</span>
-                <p className="mt-0.5 font-mono text-xs sm:text-sm font-semibold text-slate-200">
-                  {levelDef.playerResources.ammoTotal} Ammo · {levelDef.playerResources.startingGrenades}G
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-400">Level Best</span>
-                <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-amber-300">
-                  {savedLevelBest > 0 ? savedLevelBest.toLocaleString() : '—'}
-                </p>
-              </div>
-            </div>
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-950/60 border border-slate-800 rounded-lg p-2.5 sm:p-3">
+                  <div>
+                    <span className="text-slate-400">
+                      {isEndlessSession ? 'Pacing' : 'Duration'}
+                    </span>
+                    <p
+                      className={`mt-0.5 font-mono text-xs sm:text-sm font-bold ${
+                        isEndlessSession ? 'text-violet-300' : 'text-orange-300'
+                      }`}
+                    >
+                      {isEndlessSession ? 'Unlimited (45s / 20 Tags)' : '5:00 (10 Waves)'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Escape Limit</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-slate-100">
+                      Max {hud.maxEscapes} Escapes
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Resources</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-semibold text-slate-200">
+                      12 Mag (∞) · {activeSurvivalConfig.startingGrenades}G
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Best Score</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-amber-300">
+                      {savedLevelBest > 0 ? savedLevelBest.toLocaleString() : '—'}
+                    </p>
+                  </div>
+                </div>
 
-            <p className="mt-2.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
-              Weapon: <strong className="text-slate-200">{activeWeapon.displayName}</strong> · Move{' '}
-              <strong className="text-slate-200">A/D</strong> or Arrows · Aim above rail, click to
-              fire 1 shot · <strong className="text-slate-200">R</strong> reload ·{' '}
-              <strong className="text-slate-200">G</strong> grenade ·{' '}
-              <strong className="text-slate-200">Esc/Space</strong> pause.
-            </p>
+                <p className="mt-2.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+                  Weapon: <strong className="text-slate-200">{activeWeapon.displayName}</strong> ·{' '}
+                  Difficulty: <strong className="text-slate-200">{activeDifficulty.label}</strong> ·{' '}
+                  {isEndlessSession ? (
+                    <>
+                      Waves escalate every <strong className="text-violet-300">45s or 20 tags</strong>.
+                      Run ends at <strong className="text-slate-200">{hud.maxEscapes + 1} escapes</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Surviving the full 5:00 awards{' '}
+                      <strong className="text-emerald-400">+500 Rush Bonus</strong>.
+                    </>
+                  )}{' '}
+                  Reload with <strong className="text-slate-200">R</strong> anytime.
+                </p>
 
-            <div className="mt-3.5 flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => gameStore.navigate('menu')}
-                  className="px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
-                >
-                  Menu
-                </button>
-                <button
-                  type="button"
-                  onClick={() => gameStore.navigate('levels')}
-                  className="px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
-                >
-                  Levels
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => gameStore.startActiveLevel()}
-                className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer whitespace-nowrap"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                Start Level {levelDef.levelNumber}
-              </button>
-            </div>
+                <div className="mt-3.5 flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => gameStore.navigate('menu')}
+                      className="px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Menu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => gameStore.navigate('modes')}
+                      className="px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Modes
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => gameStore.startActiveLevel()}
+                    className={`inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 rounded-lg cursor-pointer whitespace-nowrap ${
+                      isEndlessSession
+                        ? 'bg-violet-400 hover:bg-violet-300'
+                        : 'bg-orange-400 hover:bg-orange-300'
+                    }`}
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    Start {activeSurvivalConfig.displayName}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-display text-lg sm:text-2xl font-extrabold text-slate-50">
+                    Level {levelDef.levelNumber} Briefing
+                  </h2>
+                  <p className="text-xs font-semibold text-amber-400">
+                    {mode.displayName} · Ch {levelDef.chapterNumber}: {levelDef.chapterName}
+                  </p>
+                </div>
+                <p className="mt-1 text-xs sm:text-sm text-slate-300">
+                  {levelDef.balanceMetadata.notes}
+                </p>
+
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-950/60 border border-slate-800 rounded-lg p-2.5 sm:p-3">
+                  <div>
+                    <span className="text-slate-400">Objective</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-emerald-400">
+                      Tag {levelDef.objectives.requiredHits} Targets
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Failure Limits</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-slate-100">
+                      {hud.maxEscapes} Esc · {levelDef.objectives.timeLimitSec}s
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Resources</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-semibold text-slate-200">
+                      {levelDef.playerResources.ammoTotal} Ammo ·{' '}
+                      {levelDef.playerResources.startingGrenades}G
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Level Best</span>
+                    <p className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-amber-300">
+                      {savedLevelBest > 0 ? savedLevelBest.toLocaleString() : '—'}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="mt-2.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
+                  Weapon: <strong className="text-slate-200">{activeWeapon.displayName}</strong> ·
+                  Difficulty: <strong className="text-slate-200">{activeDifficulty.label}</strong> ·
+                  Move <strong className="text-slate-200">A/D</strong> or Arrows · Aim above rail,
+                  click to fire 1 shot · <strong className="text-slate-200">R</strong> reload ·{' '}
+                  <strong className="text-slate-200">G</strong> grenade ·{' '}
+                  <strong className="text-slate-200">Esc/Space</strong> pause.
+                </p>
+
+                <div className="mt-3.5 flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => gameStore.navigate('menu')}
+                      className="px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Menu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => gameStore.navigate('levels')}
+                      className="px-3 py-2 text-xs sm:text-sm font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Levels
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => gameStore.startActiveLevel()}
+                    className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    Start Level {levelDef.levelNumber}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -504,7 +681,8 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Simulation, spawning, and level timers are frozen.
+              Difficulty: <strong className="text-slate-200">{activeDifficulty.label}</strong> ·
+              Simulation, spawning, and timers are frozen.
             </p>
 
             {/* Weapon selector while paused */}
@@ -536,6 +714,21 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
                 })}
               </div>
             </div>
+
+            {save.settings.motionControls.controlMode === 'motion' && (
+              <div className="mt-3 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-xs">
+                <span className="text-slate-300 truncate">
+                  Motion: {state.motionRuntime.status === 'active' ? 'Tilt Active' : 'Touch Fallback'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => gameStore.calibrateMotionTilt()}
+                  className="px-2.5 py-1 text-xs font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 rounded-md cursor-pointer shrink-0"
+                >
+                  Re-Center Tilt
+                </button>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-col gap-2">
               <button
@@ -573,7 +766,180 @@ export function GameplayScreen({ state }: GameplayScreenProps) {
         </div>
       )}
 
-      {/* RESULTS OVERLAY */}
+      {/* SURVIVAL / MARATHON RESULTS OVERLAY */}
+      {isGameplayScreen &&
+        hud.gameplayState === 'Results' &&
+        lastSurvivalResult &&
+        (() => {
+          const isEndlessResult = lastSurvivalResult.modeId === 'endless-marathon';
+          return (
+            <div className="absolute inset-0 bg-slate-950/84 flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
+              <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p
+                      className={`text-xs font-semibold ${
+                        isEndlessResult ? 'text-violet-300' : 'text-orange-300'
+                      }`}
+                    >
+                      {lastSurvivalResult.displayName} ·{' '}
+                      {isEndlessResult
+                        ? `Wave ${lastSurvivalResult.waveReached}`
+                        : `Wave ${lastSurvivalResult.waveReached}/10`}
+                    </p>
+                    <h2
+                      className={`mt-0.5 font-display text-2xl sm:text-3xl font-extrabold leading-tight ${
+                        lastSurvivalResult.completed
+                          ? 'text-emerald-400'
+                          : isEndlessResult
+                          ? 'text-violet-300'
+                          : 'text-red-400'
+                      }`}
+                    >
+                      {isEndlessResult
+                        ? 'Endless Marathon Ended'
+                        : lastSurvivalResult.completed
+                        ? 'Survival Rush Complete!'
+                        : 'Survival Rush Ended'}
+                    </h2>
+                    {!lastSurvivalResult.completed &&
+                      lastSurvivalResult.failureReason === 'escapes' && (
+                        <p className="mt-0.5 text-xs text-red-200/90">
+                          {isEndlessResult
+                            ? '13 targets escaped past the boundary.'
+                            : 'More than 15 targets escaped before the 5:00 timer finished.'}
+                        </p>
+                      )}
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <p className="text-[11px] text-slate-400">Final Score</p>
+                    <p className="font-mono text-2xl sm:text-3xl font-extrabold tabular-nums text-amber-400 leading-none">
+                      {lastSurvivalResult.finalScore.toLocaleString()}
+                    </p>
+                    <p className="mt-1 text-[11px] text-emerald-300 font-semibold">
+                      {lastSurvivalResult.isNewPersonalBest
+                        ? 'NEW PERSONAL BEST!'
+                        : `Best: ${Math.max(
+                            lastSurvivalResult.previousBestScore,
+                            lastSurvivalResult.finalScore
+                          ).toLocaleString()}`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+                    <span className="text-slate-400">Shot Accuracy</span>
+                    <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-slate-50">
+                      {lastSurvivalResult.accuracyPercent.toFixed(1)}%
+                    </p>
+                  </div>
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+                    <span className="text-slate-400">Shots / Hits / Miss</span>
+                    <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-slate-100">
+                      {lastSurvivalResult.shotsFired} / {lastSurvivalResult.individualShotHits} /{' '}
+                      {lastSurvivalResult.misses}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+                    <span className="text-slate-400">Tagged / Escaped</span>
+                    <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-slate-100">
+                      {lastSurvivalResult.targetsDestroyed} / {lastSurvivalResult.targetsEscaped}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-2.5">
+                    <span className="text-slate-400">Time Survived</span>
+                    <p
+                      className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
+                        isEndlessResult ? 'text-violet-300' : 'text-orange-300'
+                      }`}
+                    >
+                      {isEndlessResult
+                        ? formatElapsedClock(lastSurvivalResult.durationSec)
+                        : formatClock(lastSurvivalResult.durationSec)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 bg-slate-950/50 border border-slate-800 rounded-lg p-3 text-xs space-y-1">
+                  <div className="flex justify-between text-slate-300">
+                    <span>Base Hits + Target Bonus</span>
+                    <span className="font-mono tabular-nums">
+                      +
+                      {(
+                        lastSurvivalResult.baseHitPoints + lastSurvivalResult.targetBonusPoints
+                      ).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-300">
+                    <span>Combo Streak Bonus (Best x{lastSurvivalResult.bestStreak})</span>
+                    <span className="font-mono tabular-nums">
+                      +{lastSurvivalResult.comboBonusPoints.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-300">
+                    <span>
+                      Grenades ({lastSurvivalResult.grenadesUsed} used ·{' '}
+                      {lastSurvivalResult.targetsAffectedByGrenades} tagged)
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      +{lastSurvivalResult.grenadeScorePoints.toLocaleString()}
+                    </span>
+                  </div>
+                  {(!isEndlessResult || lastSurvivalResult.completionBonusPoints > 0) && (
+                    <div className="flex justify-between text-slate-300">
+                      <span>5:00 Rush Completion Bonus</span>
+                      <span className="font-mono tabular-nums">
+                        +{lastSurvivalResult.completionBonusPoints.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-1 border-t border-slate-800 flex justify-between text-slate-400">
+                    <span>Weapon: {WEAPON_MAP[lastSurvivalResult.weaponUsed].displayName}</span>
+                    <span>
+                      {isEndlessResult
+                        ? 'Isolated Endless Marathon Record'
+                        : 'Isolated Survival Rush Record'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => gameStore.navigate('menu')}
+                      className="px-3 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Main Menu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => gameStore.navigate('statistics')}
+                      className="px-3 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Scores
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => gameStore.launchSurvivalMode(lastSurvivalResult.modeId, true)}
+                    className={`px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 rounded-lg cursor-pointer whitespace-nowrap ${
+                      isEndlessResult
+                        ? 'bg-violet-400 hover:bg-violet-300'
+                        : 'bg-orange-400 hover:bg-orange-300'
+                    }`}
+                  >
+                    Play Again
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* RESULTS OVERLAY (CAMPAIGN) */}
       {isGameplayScreen && hud.gameplayState === 'Results' && lastResult && (
         <div className="absolute inset-0 bg-slate-950/84 flex items-center justify-center p-2.5 sm:p-4 z-30 overflow-y-auto">
           <div className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-xl p-4 sm:p-5 shadow-2xl my-auto">

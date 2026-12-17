@@ -109,6 +109,10 @@ export class ProjectileManager {
     return count;
   }
 
+  public getPoolSize(): number {
+    return this.pool.length;
+  }
+
   public update(dtSec: number): ProjectileEntity[] {
     const missed: ProjectileEntity[] = [];
     const margin = 40;

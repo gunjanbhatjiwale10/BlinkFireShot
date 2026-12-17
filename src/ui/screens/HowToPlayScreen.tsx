@@ -40,12 +40,13 @@ export function HowToPlayScreen() {
 
           <section className="bg-slate-950/65 border border-slate-800 rounded-lg p-3.5">
             <h3 className="font-display text-sm font-bold text-amber-400">
-              03. 360° Arrivals & Limited-Radius Grenades
+              03. Four Modes, Difficulty Presets & Grenades
             </h3>
             <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-              Targets arrive from all directions; lower-origin targets arc upward into the reachable
-              upper firing region before threatening. Grenades (<strong className="text-slate-100">G</strong>)
-              tag clustered targets within a bounded blast radius and replenish on hit streaks.
+              Play 500 campaign levels plus <strong>Survival Rush</strong> (5:00 timed) and{' '}
+              <strong>Endless Marathon</strong>. Easy/Normal/Hard adjust target speed & escape limits
+              without changing scoring math. Grenades (<strong className="text-slate-100">G</strong>)
+              tag clustered targets within a bounded blast radius.
             </p>
           </section>
         </div>
@@ -82,19 +83,21 @@ export function HowToPlayScreen() {
             </div>
 
             <div>
-              <h4 className="text-xs font-semibold text-amber-300 mb-1.5">Mobile & Tablet Touch</h4>
+              <h4 className="text-xs font-semibold text-amber-300 mb-1.5">
+                Mobile & Tablet Touch / Motion
+              </h4>
               <ul className="space-y-1.5 text-slate-300 text-xs">
                 <li className="flex justify-between border-b border-slate-800/80 pb-1">
                   <span>Move Along Rail</span>
-                  <span className="text-amber-300">Left/Right Pads or Drag Rail</span>
+                  <span className="text-amber-300">Pads, Drag Rail, or Tilt</span>
                 </li>
                 <li className="flex justify-between border-b border-slate-800/80 pb-1">
                   <span>Aim & Fire</span>
                   <span className="text-amber-300">Touch Arena + FIRE Button</span>
                 </li>
                 <li className="flex justify-between">
-                  <span>Reload / Grenade / Pause</span>
-                  <span className="text-amber-300">Lower Right & Top HUD</span>
+                  <span>Calibrate Tilt / Reload / Pause</span>
+                  <span className="text-amber-300">Settings, Pause & Top HUD</span>
                 </li>
               </ul>
             </div>

@@ -3,6 +3,8 @@ import type {
   LevelDefinition,
   LevelResultSummary,
   ScoreEvent,
+  SurvivalModeConfig,
+  SurvivalResultSummary,
   WeaponId,
 } from '../config/types';
 
@@ -12,6 +14,10 @@ import type {
  * Enforces: Individual shooting accuracy = (successful individual shots / total emitted shots) * 100.
  * Grenade-affected targets NEVER inflate individual shooting accuracy (BFS-021, BFS-027).
  */
+const MAX_TRACKED_IDS = 1024;
+const PRUNED_RETAINED_IDS = 512;
+const MAX_RETAINED_SCORE_EVENTS = 200;
+
 export class ScoreManager {
   private readonly processedEventIds = new Set<string>();
   private readonly processedShotIds = new Set<string>();
@@ -33,6 +39,39 @@ export class ScoreManager {
   private grenadesUsed = 0;
   private targetsAffectedByGrenades = 0;
   private finalized = false;
+
+  private addBoundedId(set: Set<string>, id: string): void {
+    set.add(id);
+    if (set.size > MAX_TRACKED_IDS) {
+      let removeCount = set.size - PRUNED_RETAINED_IDS;
+      for (const key of set) {
+        if (removeCount <= 0) break;
+        set.delete(key);
+        removeCount -= 1;
+      }
+    }
+  }
+
+  private pushBoundedEvent(evt: ScoreEvent): void {
+    this.events.push(evt);
+    if (this.events.length > MAX_RETAINED_SCORE_EVENTS) {
+      this.events.splice(0, this.events.length - MAX_RETAINED_SCORE_EVENTS);
+    }
+  }
+
+  public getTrackedMemoryCounts(): {
+    processedEventIds: number;
+    processedShotIds: number;
+    processedGrenadeUseIds: number;
+    retainedEvents: number;
+  } {
+    return {
+      processedEventIds: this.processedEventIds.size,
+      processedShotIds: this.processedShotIds.size,
+      processedGrenadeUseIds: this.processedGrenadeUseIds.size,
+      retainedEvents: this.events.length,
+    };
+  }
 
   public reset(): void {
     this.processedEventIds.clear();
@@ -57,7 +96,7 @@ export class ScoreManager {
 
   public recordShotEmitted(shotId: string): boolean {
     if (this.finalized || this.processedShotIds.has(shotId)) return false;
-    this.processedShotIds.add(shotId);
+    this.addBoundedId(this.processedShotIds, shotId);
     this.shotsFired += 1;
     return true;
   }
@@ -74,7 +113,7 @@ export class ScoreManager {
       return { totalAwarded: 0, comboTriggered: false, combo: this.combo };
     }
 
-    this.processedEventIds.add(eventId);
+    this.addBoundedId(this.processedEventIds, eventId);
     this.individualShotHits += 1;
     this.combo += 1;
     if (this.combo > this.bestStreak) {
@@ -89,7 +128,7 @@ export class ScoreManager {
     this.baseHitPoints += base;
     this.targetBonusPoints += targetPts;
 
-    this.events.push({
+    this.pushBoundedEvent({
       eventId,
       type: 'shot-hit',
       points: base + targetPts,
@@ -108,7 +147,7 @@ export class ScoreManager {
       );
       this.comboBonusPoints += comboBonus;
       comboTriggered = this.combo % SCORING_CONFIG.comboStepThreshold === 0;
-      this.events.push({
+      this.pushBoundedEvent({
         eventId: `combo::${params.shotId}`,
         type: 'combo-bonus',
         points: comboBonus,
@@ -127,7 +166,7 @@ export class ScoreManager {
   public recordShotMiss(shotId: string): boolean {
     const missKey = `miss::${shotId}`;
     if (this.finalized || this.processedEventIds.has(missKey)) return false;
-    this.processedEventIds.add(missKey);
+    this.addBoundedId(this.processedEventIds, missKey);
     this.misses += 1;
     this.combo = 0;
     return true;
@@ -135,7 +174,7 @@ export class ScoreManager {
 
   public recordGrenadeUsed(grenadeEventId: string): boolean {
     if (this.finalized || this.processedGrenadeUseIds.has(grenadeEventId)) return false;
-    this.processedGrenadeUseIds.add(grenadeEventId);
+    this.addBoundedId(this.processedGrenadeUseIds, grenadeEventId);
     this.grenadesUsed += 1;
     return true;
   }
@@ -150,7 +189,7 @@ export class ScoreManager {
   }): boolean {
     const eventId = `grenade_hit::${params.grenadeEventId}::${params.targetInstanceId}`;
     if (this.finalized || this.processedEventIds.has(eventId)) return false;
-    this.processedEventIds.add(eventId);
+    this.addBoundedId(this.processedEventIds, eventId);
 
     // Explicitly separate from individualShotHits / shotsFired!
     this.targetsAffectedByGrenades += 1;
@@ -158,7 +197,7 @@ export class ScoreManager {
       this.targetsDestroyed += 1;
     }
     this.grenadeScorePoints += params.scorePoints;
-    this.events.push({
+    this.pushBoundedEvent({
       eventId,
       type: 'grenade-hit',
       points: params.scorePoints,
@@ -172,7 +211,7 @@ export class ScoreManager {
   public recordTargetEscaped(targetInstanceId: string): boolean {
     const escKey = `escape::${targetInstanceId}`;
     if (this.finalized || this.processedEventIds.has(escKey)) return false;
-    this.processedEventIds.add(escKey);
+    this.addBoundedId(this.processedEventIds, escKey);
     this.targetsEscaped += 1;
     return true;
   }
@@ -312,6 +351,67 @@ export class ScoreManager {
       grenadeRewardEarned: params.completed ? params.level.rewards.grenadeReward : 0,
       newlyUnlockedWeapons: [],
       newlyUnlockedAchievements: [],
+      isNewPersonalBest: false,
+      previousBestScore: 0,
+    };
+  }
+
+  public finalizeSurvivalSession(params: {
+    config: SurvivalModeConfig;
+    completed: boolean;
+    failureReason?: SurvivalResultSummary['failureReason'];
+    durationSec: number;
+    waveReached: number;
+    weaponUsed: WeaponId;
+    timestampMs: number;
+  }): SurvivalResultSummary | null {
+    if (this.finalized) return null;
+    this.finalized = true;
+
+    const accuracyPercent = this.getAccuracyPercent();
+    const completionBonusPoints = params.completed ? params.config.completionBonusPoints : 0;
+    if (completionBonusPoints > 0) {
+      this.events.push({
+        eventId: `complete::${params.config.modeId}`,
+        type: 'completion-bonus',
+        points: completionBonusPoints,
+        timestampMs: params.timestampMs,
+      });
+    }
+
+    const finalScore =
+      this.baseHitPoints +
+      this.targetBonusPoints +
+      this.comboBonusPoints +
+      this.grenadeScorePoints +
+      completionBonusPoints;
+
+    return {
+      sessionKind:
+        params.config.modeId === 'endless-marathon' ? 'endless-marathon' : 'survival-rush',
+      modeId: params.config.modeId,
+      displayName: params.config.displayName,
+      completed: params.completed,
+      failureReason: params.failureReason,
+      finalScore,
+      baseHitPoints: this.baseHitPoints,
+      targetBonusPoints: this.targetBonusPoints,
+      comboBonusPoints: this.comboBonusPoints,
+      completionBonusPoints,
+      grenadeScorePoints: this.grenadeScorePoints,
+      durationSec: Math.round(params.durationSec * 10) / 10,
+      waveReached: Math.max(1, params.waveReached),
+      targetsHit: this.individualShotHits + this.targetsAffectedByGrenades,
+      targetsDestroyed: this.targetsDestroyed,
+      targetsEscaped: this.targetsEscaped,
+      shotsFired: this.shotsFired,
+      individualShotHits: this.individualShotHits,
+      misses: this.misses,
+      accuracyPercent,
+      bestStreak: this.bestStreak,
+      grenadesUsed: this.grenadesUsed,
+      targetsAffectedByGrenades: this.targetsAffectedByGrenades,
+      weaponUsed: params.weaponUsed,
       isNewPersonalBest: false,
       previousBestScore: 0,
     };

@@ -1,8 +1,8 @@
 {
   "name": "blinkfireshot",
   "private": true,
-  "version": "1.0.0",
-  "description": "BlinkFireShot — 2D HTML5 precision arcade shooter built with React 19, TypeScript, Phaser 4.3, and Vite for standalone browsers and CrazyGames Basic Launch.",
+  "version": "1.2.0",
+  "description": "BlinkFireShot v1.2 — 2D HTML5 precision arcade shooter with 4 gameplay modes (Animal Kingdom, Fruit & Veggie World, Survival Rush, Endless Marathon), difficulty presets, and mobile motion controls.",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",

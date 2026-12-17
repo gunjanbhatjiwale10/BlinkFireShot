@@ -37,7 +37,8 @@ interface TargetSpritePoolEntry {
   container: Phaser.GameObjects.Container;
   sprite: Phaser.GameObjects.Image;
   hpBg: Phaser.GameObjects.Rectangle;
-  hpFill: Phaser.GameObjects.Rectangle;
+  hpBorder: Phaser.GameObjects.Rectangle;
+  hpSegments: Phaser.GameObjects.Rectangle[];
   lowerTag: Phaser.GameObjects.Triangle;
   assignedId: string | null;
 }
@@ -52,6 +53,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
   private engine!: GameplayEngine;
   private audio!: AudioManager;
   private mobileInput!: MobileInputState;
+  private getMotionMoveDirection?: () => number;
   private getSettings!: () => PlayerSettings;
   private getTouchControlsVisible!: () => boolean;
   private onPauseToggle!: () => void;
@@ -87,6 +89,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
   private grenadeQueued = false;
   private recoilOffset = 0;
   private hudSyncAccumMs = 0;
+  private dragRailActiveUntilMs = 0;
 
   private keys!: {
     leftA: Phaser.Input.Keyboard.Key;
@@ -107,6 +110,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     engine: GameplayEngine;
     audio: AudioManager;
     mobileInput: MobileInputState;
+    getMotionMoveDirection?: () => number;
     getSettings: () => PlayerSettings;
     getTouchControlsVisible: () => boolean;
     onPauseToggle: () => void;
@@ -115,6 +119,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
     this.engine = params.engine;
     this.audio = params.audio;
     this.mobileInput = params.mobileInput;
+    this.getMotionMoveDirection = params.getMotionMoveDirection;
     this.getSettings = params.getSettings;
     this.getTouchControlsVisible = params.getTouchControlsVisible;
     this.onPauseToggle = params.onPauseToggle;
@@ -175,24 +180,41 @@ export class BlinkFireShotScene extends Phaser.Scene {
     }
 
     if (this.bgGraphics) {
-      const lvl = this.engine.getActiveLevel();
-      this.drawBackdrop(lvl?.modeId ?? 'animal-kingdom', lvl?.levelNumber ?? 1);
+      const hud = this.engine.getHudSnapshot();
+      if (hud.sessionKind !== 'campaign') {
+        this.drawSurvivalBackdrop(hud.playModeId, hud.waveNumber);
+      } else {
+        const lvl = this.engine.getActiveLevel();
+        this.drawBackdrop(lvl?.modeId ?? 'animal-kingdom', lvl?.levelNumber ?? 1);
+      }
     }
   }
 
   private createTargetPoolEntry(): TargetSpritePoolEntry {
     const sprite = this.add.image(0, 0, 'target_deer').setOrigin(0.5, 0.5);
-    const hpBg = this.add.rectangle(0, -40, 44, 6, 0x0f172a, 0.85).setOrigin(0.5, 0.5);
-    const hpFill = this.add.rectangle(-21, -40, 42, 4, 0x10b981, 1).setOrigin(0, 0.5);
+    const hpBg = this.add.rectangle(0, -44, 52, 10, 0x020617, 0.96).setOrigin(0.5, 0.5);
+    const hpBorder = this.add.rectangle(0, -44, 52, 10, 0x000000, 0).setOrigin(0.5, 0.5);
+    hpBorder.setStrokeStyle(1.5, 0xf8fafc, 0.72);
+    const hpSegments = [
+      this.add.rectangle(-16, -44, 14, 6, 0x10b981, 1).setOrigin(0.5, 0.5),
+      this.add.rectangle(0, -44, 14, 6, 0x10b981, 1).setOrigin(0.5, 0.5),
+      this.add.rectangle(16, -44, 14, 6, 0x10b981, 1).setOrigin(0.5, 0.5),
+    ];
     const lowerTag = this.add
-      .triangle(0, -50, 0, 8, 6, 0, 12, 8, 0xf59e0b, 0.9)
+      .triangle(0, -56, 0, 8, 6, 0, 12, 8, 0xf59e0b, 0.95)
       .setOrigin(0.5, 0.5)
       .setVisible(false);
 
-    const container = this.add.container(-200, -200, [sprite, hpBg, hpFill, lowerTag]);
+    const container = this.add.container(-200, -200, [
+      sprite,
+      hpBg,
+      ...hpSegments,
+      hpBorder,
+      lowerTag,
+    ]);
     container.setDepth(10);
     container.setVisible(false);
-    return { container, sprite, hpBg, hpFill, lowerTag, assignedId: null };
+    return { container, sprite, hpBg, hpBorder, hpSegments, lowerTag, assignedId: null };
   }
 
   private setupInputs(): void {
@@ -234,6 +256,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
         this.getSettings?.().mobileDragRail &&
         worldPt.y >= this.engine.world.railY - 52
       ) {
+        this.dragRailActiveUntilMs = Date.now() + 140;
         this.engine.gun.setHorizontalPosition(worldPt.x);
       }
     });
@@ -250,6 +273,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
         this.getSettings?.().mobileDragRail &&
         worldPt.y >= this.engine.world.railY - 52
       ) {
+        this.dragRailActiveUntilMs = Date.now() + 140;
         this.engine.gun.setHorizontalPosition(worldPt.x);
         return;
       }
@@ -262,6 +286,7 @@ export class BlinkFireShotScene extends Phaser.Scene {
 
     this.input.on('pointerup', () => {
       this.mouseFireDown = false;
+      this.dragRailActiveUntilMs = 0;
     });
   }
 
@@ -374,6 +399,17 @@ export class BlinkFireShotScene extends Phaser.Scene {
         );
         break;
       }
+      case 'wave-advance': {
+        this.audio?.playComboBonus();
+        const isMarathon = this.engine.getSessionKind() === 'endless-marathon';
+        this.spawnPopup(
+          this.engine.world.width * 0.5,
+          Math.max(105, this.engine.world.height * 0.2),
+          `WAVE ${fx.waveNumber} · ${fx.label.toUpperCase()}`,
+          isMarathon ? '#C4B5FD' : '#FDBA74'
+        );
+        break;
+      }
     }
   }
 
@@ -408,21 +444,39 @@ export class BlinkFireShotScene extends Phaser.Scene {
   public update(_time: number, delta: number): void {
     if (!this.engine) return;
 
-    const activeLvl = this.engine.getActiveLevel();
-    const activeMode: ModeId = activeLvl?.modeId ?? 'animal-kingdom';
-    const activeLevelNum = activeLvl?.levelNumber ?? 1;
-    const activeChapterNum = activeLvl?.chapterNumber ?? 1;
-    const backdropKey = `${activeMode}-ch${activeChapterNum}`;
-    if (this.currentBackdropKey !== backdropKey) {
-      this.drawBackdrop(activeMode, activeLevelNum);
+    const sessionKind = this.engine.getSessionKind();
+    if (sessionKind !== 'campaign') {
+      const survCfg = this.engine.getActiveSurvivalConfig();
+      const waveNum = this.engine.getHudSnapshot().waveNumber;
+      const backdropKey = `${sessionKind}-phase-${Math.ceil(waveNum / 2)}`;
+      if (this.currentBackdropKey !== backdropKey) {
+        this.drawSurvivalBackdrop(survCfg?.modeId ?? 'survival-rush', waveNum);
+      }
+    } else {
+      const activeLvl = this.engine.getActiveLevel();
+      const activeMode: ModeId = activeLvl?.modeId ?? 'animal-kingdom';
+      const activeLevelNum = activeLvl?.levelNumber ?? 1;
+      const activeChapterNum = activeLvl?.chapterNumber ?? 1;
+      const backdropKey = `${activeMode}-ch${activeChapterNum}`;
+      if (this.currentBackdropKey !== backdropKey) {
+        this.drawBackdrop(activeMode, activeLevelNum);
+      }
     }
 
-    // Gather normalized movement + action inputs
+    // Gather normalized movement + action inputs with priority override:
+    // Keyboard / Touch Pads > Drag Rail > Mobile Motion Tilt
     const leftDown =
       Boolean(this.keys?.leftA?.isDown || this.keys?.leftArr?.isDown || this.mobileInput?.leftHeld);
     const rightDown =
       Boolean(this.keys?.rightD?.isDown || this.keys?.rightArr?.isDown || this.mobileInput?.rightHeld);
-    const moveDirection = (rightDown ? 1 : 0) - (leftDown ? 1 : 0);
+    const manualMoveDirection = (rightDown ? 1 : 0) - (leftDown ? 1 : 0);
+    const dragRailActive = this.dragRailActiveUntilMs > Date.now();
+    const motionMoveDirection =
+      manualMoveDirection === 0 && !dragRailActive
+        ? this.getMotionMoveDirection?.() ?? 0
+        : 0;
+    const moveDirection =
+      manualMoveDirection !== 0 ? manualMoveDirection : motionMoveDirection;
 
     const fireTriggered = this.mouseFireQueued || Boolean(this.mobileInput?.fireQueued);
     const fireHeld = this.mouseFireDown || Boolean(this.mobileInput?.fireHeld);
@@ -676,6 +730,202 @@ export class BlinkFireShotScene extends Phaser.Scene {
     g.fillRoundedRect(railMaxX + 6, railY - 12, 10, 28, 3);
   }
 
+  /**
+   * Dedicated 2.5D arcade backdrops for Survival Rush (Sunset Arena)
+   * and Endless Marathon (Twilight Coliseum).
+   */
+  private drawSurvivalBackdrop(modeKey: string, waveNumber: number): void {
+    if (modeKey === 'endless-marathon') {
+      this.drawEndlessMarathonBackdrop(waveNumber);
+      return;
+    }
+
+    const phase = Math.max(1, Math.min(5, Math.ceil(waveNumber / 2)));
+    this.currentBackdropKey = `${modeKey}-phase-${phase}`;
+    const g = this.bgGraphics;
+    const w = this.engine?.world.width ?? 1280;
+    const h = this.engine?.world.height ?? 720;
+    const railY = this.engine?.world.railY ?? 648;
+    const originY = railY + (this.engine?.world.gunOriginOffsetY ?? -22);
+
+    g.clear();
+
+    // Progressive Sunset Arena palette across the 5 timed phases
+    const topPalette = ['#2A0F3B', '#3B1136', '#4C1D24', '#431407', '#2E1065'];
+    const botPalette = ['#EA580C', '#F97316', '#DC2626', '#E11D48', '#F59E0B'];
+    const topColor = Phaser.Display.Color.HexStringToColor(topPalette[phase - 1]);
+    const botColor = Phaser.Display.Color.HexStringToColor(botPalette[phase - 1]);
+    const steps = 18;
+    const skyH = railY - 30;
+    for (let i = 0; i < steps; i++) {
+      const col = Phaser.Display.Color.Interpolate.ColorWithColor(topColor, botColor, steps - 1, i);
+      g.fillStyle(Phaser.Display.Color.GetColor(col.r, col.g, col.b), 1);
+      g.fillRect(0, (skyH / steps) * i, w, skyH / steps + 2);
+    }
+
+    // Setting festival sun & twilight stars
+    const sunX = w * 0.5;
+    const sunY = Math.max(130, Math.min(240, skyH * 0.34));
+    g.fillStyle(0xfef08a, 0.16);
+    g.fillCircle(sunX, sunY, 128);
+    g.fillStyle(0xfdba74, 0.28);
+    g.fillCircle(sunX, sunY, 84);
+    g.fillStyle(0xfef9c3, 0.45);
+    g.fillCircle(sunX, sunY, 46);
+
+    g.fillStyle(0xffffff, 0.32);
+    for (let s = 0; s < 16; s++) {
+      const sx = ((s * 149 + 31) % 98) * 0.01 * w;
+      const sy = ((s * 83 + 17) % 34) * 0.01 * skyH + 18;
+      g.fillCircle(sx, sy, s % 3 === 0 ? 2.2 : 1.4);
+    }
+
+    // Far canyon mesas & stadium arches
+    g.fillStyle(0x7c2d12, 0.46);
+    g.beginPath();
+    g.moveTo(0, railY - 32);
+    const step = Math.max(76, Math.round(w / 10));
+    for (let x = 0; x <= w + step; x += step) {
+      const cx = Math.min(w, x);
+      const ridge = Math.round(x / step) % 2 === 0 ? 96 : 64;
+      g.lineTo(cx, railY - ridge);
+    }
+    g.lineTo(w, railY);
+    g.lineTo(0, railY);
+    g.closePath();
+    g.fillPath();
+
+    // Arena grandstand pillars & warm festival pennants
+    g.fillStyle(0x431407, 0.72);
+    g.fillRect(0, railY - 54, w, 24);
+    const pillarCount = Math.max(6, Math.floor(w / 200));
+    for (let i = 0; i < pillarCount; i++) {
+      const px = ((i + 0.5) / pillarCount) * w;
+      g.fillStyle(0x270e07, 0.85);
+      g.fillRoundedRect(px - 10, railY - 94, 20, 64, 4);
+      g.fillStyle(0xf97316, 0.82);
+      g.fillCircle(px, railY - 96, 6);
+    }
+
+    // Lower deck behind gun rail
+    g.fillStyle(0x1c1917, 0.96);
+    g.fillRect(0, railY - 34, w, Math.max(80, h - (railY - 34) + 16));
+    g.fillStyle(0xf97316, 0.35);
+    g.fillRect(0, railY - 34, w, 3);
+
+    // Upper 180-degree horizontal firing plane guideline
+    g.lineStyle(1.5, 0xfef3c7, 0.25);
+    for (let x = 28; x < w - 28; x += 22) {
+      g.beginPath();
+      g.moveTo(x, originY);
+      g.lineTo(x + 11, originY);
+      g.strokePath();
+    }
+
+    // Metallic Sunset Arena movement rail
+    const railMinX = this.engine?.world.railMinX ?? 96;
+    const railMaxX = this.engine?.world.railMaxX ?? 1184;
+    g.fillStyle(0x334155, 1);
+    g.fillRoundedRect(railMinX - 18, railY - 7, railMaxX - railMinX + 36, 18, 9);
+    g.lineStyle(2, 0xfb923c, 0.55);
+    g.strokeRoundedRect(railMinX - 18, railY - 7, railMaxX - railMinX + 36, 18, 9);
+    g.fillStyle(0x0f172a, 0.78);
+    g.fillRoundedRect(railMinX, railY - 2, railMaxX - railMinX, 6, 3);
+    g.fillStyle(0xf97316, 0.95);
+    g.fillRoundedRect(railMinX - 16, railY - 12, 10, 28, 3);
+    g.fillRoundedRect(railMaxX + 6, railY - 12, 10, 28, 3);
+  }
+
+  /**
+   * Dedicated Twilight Coliseum 2.5D illustrated backdrop for Endless Marathon.
+   * Deep starlight-indigo palette shifts smoothly across escalating intensity tiers.
+   */
+  private drawEndlessMarathonBackdrop(waveNumber: number): void {
+    const tier = Math.max(1, Math.min(6, Math.ceil(waveNumber / 2)));
+    this.currentBackdropKey = `endless-marathon-phase-${tier}`;
+    const g = this.bgGraphics;
+    const w = this.engine?.world.width ?? 1280;
+    const h = this.engine?.world.height ?? 720;
+    const railY = this.engine?.world.railY ?? 648;
+    const originY = railY + (this.engine?.world.gunOriginOffsetY ?? -22);
+
+    g.clear();
+
+    const topPalette = ['#090D24', '#0F1033', '#16103A', '#1E1142', '#261147', '#2E104E'];
+    const botPalette = ['#312E81', '#4338CA', '#5B21B6', '#6D28D9', '#7E22CE', '#9333EA'];
+    const topColor = Phaser.Display.Color.HexStringToColor(topPalette[tier - 1]);
+    const botColor = Phaser.Display.Color.HexStringToColor(botPalette[tier - 1]);
+    const steps = 18;
+    const skyH = railY - 30;
+    for (let i = 0; i < steps; i++) {
+      const col = Phaser.Display.Color.Interpolate.ColorWithColor(topColor, botColor, steps - 1, i);
+      g.fillStyle(Phaser.Display.Color.GetColor(col.r, col.g, col.b), 1);
+      g.fillRect(0, (skyH / steps) * i, w, skyH / steps + 2);
+    }
+
+    // Starlight moon & constellation sparkles
+    const moonX = w * 0.22;
+    const moonY = Math.max(115, Math.min(210, skyH * 0.26));
+    g.fillStyle(0xc4b5fd, 0.16);
+    g.fillCircle(moonX, moonY, 108);
+    g.fillStyle(0xddd6fe, 0.28);
+    g.fillCircle(moonX, moonY, 66);
+    g.fillStyle(0xf5f3ff, 0.58);
+    g.fillCircle(moonX, moonY, 34);
+
+    g.fillStyle(0xe0e7ff, 0.42);
+    for (let s = 0; s < 26; s++) {
+      const sx = ((s * 167 + 23) % 98) * 0.01 * w;
+      const sy = ((s * 79 + 13) % 44) * 0.01 * skyH + 16;
+      g.fillCircle(sx, sy, s % 4 === 0 ? 2.4 : 1.4);
+    }
+
+    // Distant twilight coliseum wall & classic amphitheater arches
+    g.fillStyle(0x1e1b4b, 0.62);
+    g.fillRect(0, railY - 108, w, 76);
+
+    const archCount = Math.max(6, Math.floor(w / 140));
+    const archSpan = w / archCount;
+    for (let i = 0; i < archCount; i++) {
+      const cx = (i + 0.5) * archSpan;
+      g.fillStyle(0x0f172a, 0.72);
+      g.fillRoundedRect(cx - 24, railY - 94, 48, 62, 22);
+      g.lineStyle(2, 0x8b5cf6, 0.42);
+      g.strokeRoundedRect(cx - 24, railY - 94, 48, 62, 22);
+      // Warm torch brazier glow on pillars
+      g.fillStyle(0xc084fc, 0.8);
+      g.fillCircle(cx - archSpan * 0.5, railY - 106, 5);
+    }
+
+    // Lower deck behind gun rail
+    g.fillStyle(0x0f172a, 0.97);
+    g.fillRect(0, railY - 34, w, Math.max(80, h - (railY - 34) + 16));
+    g.fillStyle(0x8b5cf6, 0.42);
+    g.fillRect(0, railY - 34, w, 3);
+
+    // Upper 180-degree horizontal firing plane guideline
+    g.lineStyle(1.5, 0xe0e7ff, 0.25);
+    for (let x = 28; x < w - 28; x += 22) {
+      g.beginPath();
+      g.moveTo(x, originY);
+      g.lineTo(x + 11, originY);
+      g.strokePath();
+    }
+
+    // Metallic Twilight Coliseum movement rail
+    const railMinX = this.engine?.world.railMinX ?? 96;
+    const railMaxX = this.engine?.world.railMaxX ?? 1184;
+    g.fillStyle(0x312e81, 1);
+    g.fillRoundedRect(railMinX - 18, railY - 7, railMaxX - railMinX + 36, 18, 9);
+    g.lineStyle(2, 0xa78bfa, 0.6);
+    g.strokeRoundedRect(railMinX - 18, railY - 7, railMaxX - railMinX + 36, 18, 9);
+    g.fillStyle(0x0f172a, 0.8);
+    g.fillRoundedRect(railMinX, railY - 2, railMaxX - railMinX, 6, 3);
+    g.fillStyle(0x8b5cf6, 0.95);
+    g.fillRoundedRect(railMinX - 16, railY - 12, 10, 28, 3);
+    g.fillRoundedRect(railMaxX + 6, railY - 12, 10, 28, 3);
+  }
+
   private renderTargets(): void {
     const activeTargets = this.engine.targets.getActiveTargets();
     const activeIds = this.activeTargetIds;
@@ -710,17 +960,43 @@ export class BlinkFireShotScene extends Phaser.Scene {
         entry.sprite.clearTint();
       }
 
-      // Show HP bar for multi-hit targets
+      // High-contrast dark-framed segmented HP bar positioned cleanly above target top edge
       const showHp = t.maxHp > 1;
+      const barY = -Math.max(36, Math.round(t.radius * 1.12) + 8);
       entry.hpBg.setVisible(showHp);
-      entry.hpFill.setVisible(showHp);
+      entry.hpBorder.setVisible(showHp);
       if (showHp) {
-        const pct = Math.max(0, t.hp / t.maxHp);
-        entry.hpFill.width = 42 * pct;
-        entry.hpFill.fillColor = pct > 0.5 ? 0x10b981 : 0xf59e0b;
+        const totalSegs = Math.min(3, Math.max(2, t.maxHp));
+        const totalWidth = totalSegs === 2 ? 38 : 52;
+        const segW = totalSegs === 2 ? 15 : 14;
+        const gap = 3;
+        const startX = -((totalSegs * segW + (totalSegs - 1) * gap) / 2) + segW / 2;
+        const activeColor = t.hp === 1 ? 0xef4444 : t.hp < t.maxHp ? 0xf59e0b : 0x10b981;
+
+        entry.hpBg.setPosition(0, barY);
+        entry.hpBg.setSize(totalWidth, 10);
+        entry.hpBorder.setPosition(0, barY);
+        entry.hpBorder.setSize(totalWidth, 10);
+
+        for (let i = 0; i < entry.hpSegments.length; i++) {
+          const seg = entry.hpSegments[i];
+          if (i < totalSegs) {
+            seg.setVisible(true);
+            seg.setPosition(startX + i * (segW + gap), barY);
+            seg.setSize(segW, 6);
+            seg.fillColor = i < t.hp ? activeColor : 0x1e293b;
+          } else {
+            seg.setVisible(false);
+          }
+        }
+      } else {
+        for (const seg of entry.hpSegments) {
+          seg.setVisible(false);
+        }
       }
 
       // Visual rising indicator while lower-origin target is entering upper arc
+      entry.lowerTag.setPosition(0, showHp ? barY - 11 : barY);
       entry.lowerTag.setVisible(!t.enteredReachableZone);
     }
 

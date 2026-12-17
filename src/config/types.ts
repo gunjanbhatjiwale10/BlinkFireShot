@@ -1,8 +1,17 @@
-export const APP_VERSION = '1.1.0';
-export const CONFIG_VERSION = '1.1.0';
-export const SAVE_SCHEMA_VERSION = 2;
+export const APP_VERSION = '1.2.0';
+export const CONFIG_VERSION = '1.2.0';
+export const SAVE_SCHEMA_VERSION = 3;
 
-export type ModeId = 'animal-kingdom' | 'fruit-veggie-world';
+export type CampaignModeId = 'animal-kingdom' | 'fruit-veggie-world';
+
+export type ArcadeModeId = 'survival-rush' | 'endless-marathon';
+
+export type PlayModeId = CampaignModeId | ArcadeModeId;
+
+/** Frozen backwards-compatible alias preserving all v1.1 campaign references. */
+export type ModeId = CampaignModeId;
+
+export type SessionKind = 'campaign' | 'survival-rush' | 'endless-marathon';
 
 export type LegacyModeId =
   | 'herbivores'
@@ -304,6 +313,83 @@ export interface LevelResultSummary {
   previousBestScore: number;
 }
 
+export interface SurvivalDifficultyTier {
+  waveStart: number;
+  elapsedStartSec: number;
+  label: string;
+  maxConcurrent: number;
+  spawnIntervalMs: number;
+  speedMultiplier: number;
+  includeLowerEntries: boolean;
+  maxTargetHp: 1 | 2 | 3;
+  heavyTargetWeight: number;
+}
+
+export interface SurvivalModeConfig {
+  modeId: ArcadeModeId;
+  displayName: string;
+  subtitle: string;
+  description: string;
+  durationLimitSec: number | null;
+  maxEscapes: number;
+  startingGrenades: number;
+  infiniteReserveAmmo: boolean;
+  completionBonusPoints: number;
+  waveIntervalSec: number;
+  backdropTheme: 'survival-rush-sunset' | 'endless-marathon-coliseum';
+  accentColor: string;
+  tiers: SurvivalDifficultyTier[];
+}
+
+export interface SurvivalResultSummary {
+  sessionKind: 'survival-rush' | 'endless-marathon';
+  modeId: ArcadeModeId;
+  displayName: string;
+  completed: boolean;
+  failureReason?: 'escapes';
+  finalScore: number;
+  baseHitPoints: number;
+  targetBonusPoints: number;
+  comboBonusPoints: number;
+  completionBonusPoints: number;
+  grenadeScorePoints: number;
+  durationSec: number;
+  waveReached: number;
+  targetsHit: number;
+  targetsDestroyed: number;
+  targetsEscaped: number;
+  shotsFired: number;
+  individualShotHits: number;
+  misses: number;
+  accuracyPercent: number;
+  bestStreak: number;
+  grenadesUsed: number;
+  targetsAffectedByGrenades: number;
+  weaponUsed: WeaponId;
+  isNewPersonalBest: boolean;
+  previousBestScore: number;
+}
+
+export interface SurvivalModeRecord {
+  runsPlayed: number;
+  completions: number;
+  bestScore: number;
+  bestWave: number;
+  bestTargetsDestroyed: number;
+  bestAccuracy: number;
+  bestStreak: number;
+  longestDurationSec: number;
+  totalScore: number;
+  totalTargetsDestroyed: number;
+  totalPlayTimeSec: number;
+  lastPlayedAt?: string;
+}
+
+export interface SurvivalRecordsMap {
+  survivalRush: SurvivalModeRecord;
+  endlessMarathon: SurvivalModeRecord;
+}
+
 export interface AchievementDefinition {
   id: string;
   title: string;
@@ -323,6 +409,45 @@ export interface AchievementDefinition {
     | 'qualifyingLevels90Count';
 }
 
+export type DifficultySetting = 'easy' | 'normal' | 'hard';
+
+export interface DifficultyPreset {
+  id: DifficultySetting;
+  label: string;
+  description: string;
+  targetSpeedMultiplier: number;
+  campaignEscapeDelta: number;
+  survivalEscapeDelta: number;
+}
+
+export type ControlInputMode = 'touch' | 'motion';
+
+export interface MotionControlSettings {
+  controlMode: ControlInputMode;
+  sensitivity: number; // 0.5..2.5
+  deadzone: number; // 0.02..0.25
+  invertAxis: boolean;
+  calibrationOffsetDeg: number; // -45..45
+}
+
+export type MotionCapabilityStatus =
+  | 'unprobed'
+  | 'detecting'
+  | 'active'
+  | 'permission-required'
+  | 'permission-denied'
+  | 'blocked-by-environment'
+  | 'unsupported';
+
+export interface MotionRuntimeSnapshot {
+  status: MotionCapabilityStatus;
+  tiltNorm: number; // -1..1
+  rawAxisDeg: number;
+  orientationDeg: 0 | 90 | 180 | 270;
+  isFallbackActive: boolean;
+  statusMessage: string;
+}
+
 export interface PlayerSettings {
   musicVolume: number; // 0..1
   sfxVolume: number; // 0..1
@@ -332,6 +457,8 @@ export interface PlayerSettings {
   aimGuideEnabled: boolean;
   quality: 'high' | 'medium' | 'low';
   mobileDragRail: boolean;
+  difficulty: DifficultySetting;
+  motionControls: MotionControlSettings;
 }
 
 export interface ModeProgressRecord {
@@ -364,8 +491,8 @@ export interface LegacyMigrationAudit {
   legacyModesSummary: Record<string, number>;
 }
 
-export interface SaveDataV2 {
-  schemaVersion: 2;
+export interface SaveDataV3 {
+  schemaVersion: 3;
   savedAt: string;
   checksum: string;
   selectedWeapon: WeaponId;
@@ -399,14 +526,22 @@ export interface SaveDataV2 {
     playTimeSec: number;
   };
   settings: PlayerSettings;
+  survivalRecords?: SurvivalRecordsMap;
   migratedFromLegacy?: LegacyMigrationAudit;
 }
 
-/** Alias kept for ergonomic internal imports while preserving explicit schemaVersion: 2 */
-export type SaveDataV1 = SaveDataV2;
+/** Backwards-compatible aliases kept for internal module ergonomics while enforcing schemaVersion: 3 */
+export type SaveDataV2 = SaveDataV3;
+export type SaveDataV1 = SaveDataV3;
 
 export interface ActiveHudSnapshot {
   gameplayState: GameplayState;
+  sessionKind: SessionKind;
+  playModeId: PlayModeId;
+  modeDisplayName: string;
+  difficulty: DifficultySetting;
+  waveNumber: number;
+  infiniteReserveAmmo: boolean;
   modeId: ModeId;
   levelNumber: number;
   levelId: string;

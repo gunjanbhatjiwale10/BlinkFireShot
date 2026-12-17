@@ -1,4 +1,4 @@
-import type { ModeId, WeaponId } from '../../config/types';
+import type { PlayModeId, WeaponId } from '../../config/types';
 
 interface WeaponArtworkProps {
   weaponId: WeaponId;
@@ -115,14 +115,120 @@ export function WeaponArtwork({ weaponId, locked = false, className = 'w-full h-
 }
 
 interface ModeBannerArtworkProps {
-  modeId: ModeId;
+  modeId: PlayModeId;
   className?: string;
 }
 
 /**
- * Illustrated 2.5D cartoon arcade world banners for Animal Kingdom and Fruit & Veggie World.
+ * Illustrated 2.5D cartoon arcade world banners for Campaign Worlds and Survival Rush.
  */
 export function ModeBannerArtwork({ modeId, className = 'w-full h-24' }: ModeBannerArtworkProps) {
+  if (modeId === 'survival-rush') {
+    return (
+      <svg
+        viewBox="0 0 360 110"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className={className}
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="srSky" x1="0" y1="0" x2="360" y2="110" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#31102F" />
+            <stop offset="52%" stopColor="#C2410C" />
+            <stop offset="100%" stopColor="#F59E0B" />
+          </linearGradient>
+        </defs>
+        <rect width="360" height="110" fill="url(#srSky)" />
+        <circle cx="285" cy="40" r="32" fill="#FDE68A" opacity="0.22" />
+        <circle cx="285" cy="40" r="19" fill="#FEF3C7" opacity="0.72" />
+        <path d="M0 84 Q90 56 180 78 T360 66 L360 110 L0 110 Z" fill="#7C2D12" opacity="0.82" />
+        <path d="M0 95 Q130 74 250 92 T360 82 L360 110 L0 110 Z" fill="#29120A" />
+        {/* Mixed Lion + Apple + Stopwatch arcade emblem */}
+        <g transform="translate(238, 48)">
+          <circle cx="18" cy="18" r="14" fill="#F59E0B" stroke="#451A03" strokeWidth="2.5" />
+          <circle cx="14" cy="16" r="1.8" fill="#1E293B" />
+          <circle cx="22" cy="16" r="1.8" fill="#1E293B" />
+          <polygon points="16,20 20,20 18,23" fill="#78350F" />
+        </g>
+        <g transform="translate(278, 52)">
+          <circle cx="16" cy="18" r="13" fill="#EF4444" stroke="#7F1D1D" strokeWidth="2.2" />
+          <ellipse cx="20" cy="6" rx="5" ry="3" transform="rotate(-25 20 6)" fill="#4ADE80" />
+        </g>
+        <g transform="translate(314, 46)">
+          <circle cx="16" cy="20" r="12" fill="#0F172A" stroke="#FDBA74" strokeWidth="2.5" />
+          <line x1="16" y1="20" x2="16" y2="13" stroke="#FDE047" strokeWidth="2" strokeLinecap="round" />
+          <line x1="16" y1="20" x2="21" y2="20" stroke="#FDBA74" strokeWidth="2" strokeLinecap="round" />
+        </g>
+      </svg>
+    );
+  }
+
+  if (modeId === 'endless-marathon') {
+    return (
+      <svg
+        viewBox="0 0 360 110"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className={className}
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="emSky" x1="0" y1="0" x2="360" y2="110" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#090D24" />
+            <stop offset="55%" stopColor="#312E81" />
+            <stop offset="100%" stopColor="#7E22CE" />
+          </linearGradient>
+        </defs>
+        <rect width="360" height="110" fill="url(#emSky)" />
+        <circle cx="72" cy="34" r="28" fill="#C4B5FD" opacity="0.2" />
+        <circle cx="72" cy="34" r="15" fill="#EDE9FE" opacity="0.72" />
+        <circle cx="140" cy="22" r="1.5" fill="#FFFFFF" opacity="0.75" />
+        <circle cx="210" cy="28" r="2" fill="#DDD6FE" opacity="0.8" />
+        <circle cx="265" cy="18" r="1.5" fill="#FFFFFF" opacity="0.7" />
+        {/* Twilight Coliseum silhouette arches */}
+        <path d="M0 78 L360 78 L360 110 L0 110 Z" fill="#1E1B4B" opacity="0.85" />
+        {[40, 100, 160, 220, 280].map((ax) => (
+          <rect
+            key={ax}
+            x={ax}
+            y="82"
+            width="28"
+            height="28"
+            rx="14"
+            fill="#0F172A"
+            stroke="#8B5CF6"
+            strokeWidth="1.5"
+            opacity="0.85"
+          />
+        ))}
+        {/* Mixed Wolf, Strawberry & Infinity Shield emblems */}
+        <g transform="translate(242, 46)">
+          <circle cx="16" cy="18" r="13" fill="#64748B" stroke="#0F172A" strokeWidth="2.5" />
+          <polygon points="8,10 12,2 16,10" fill="#94A3B8" />
+          <polygon points="16,10 20,2 24,10" fill="#94A3B8" />
+          <circle cx="12" cy="17" r="1.8" fill="#FEF08A" />
+          <circle cx="20" cy="17" r="1.8" fill="#FEF08A" />
+        </g>
+        <g transform="translate(282, 50)">
+          <circle cx="14" cy="16" r="12" fill="#22C55E" stroke="#14532D" strokeWidth="2.2" />
+          <circle cx="10" cy="15" r="1.8" fill="#0F172A" />
+          <circle cx="18" cy="15" r="1.8" fill="#0F172A" />
+        </g>
+        <g transform="translate(314, 44)">
+          <circle cx="16" cy="18" r="13" fill="#1E1B4B" stroke="#C4B5FD" strokeWidth="2.5" />
+          <path
+            d="M10 18 C10 14, 15 14, 16 18 C17 22, 22 22, 22 18 C22 14, 17 14, 16 18 C15 22, 10 22, 10 18 Z"
+            stroke="#DDD6FE"
+            strokeWidth="2"
+          />
+        </g>
+      </svg>
+    );
+  }
+
   if (modeId === 'animal-kingdom') {
     return (
       <svg

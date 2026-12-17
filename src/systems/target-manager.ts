@@ -1,10 +1,12 @@
 import type {
+  DifficultySetting,
   LevelDefinition,
   MovementPathType,
   SpawnDirection,
   TargetDefinition,
   WorldConfig,
 } from '../config/types';
+import { computeBalancedTargetSpeed } from '../data/difficulty';
 import { TARGET_MAP } from '../data/targets';
 
 export interface TargetEntity {
@@ -52,6 +54,7 @@ export class TargetManager {
   private spawnQueue: ScheduledSpawn[] = [];
   private spawnTimerMs = 0;
   private maxConcurrent = 4;
+  private difficulty: DifficultySetting = 'normal';
   private instanceSeq = 0;
   private totalScheduled = 0;
   private spawnedCount = 0;
@@ -97,6 +100,7 @@ export class TargetManager {
     this.spawnQueue = [];
     this.spawnTimerMs = 450; // Prompt first spawn
     this.spawnedCount = 0;
+    this.totalScheduled = 0;
 
     // Interleave target groups cleanly so waves feel dynamic and fair
     const buckets = level.targetGroups.map((group) => ({
@@ -126,6 +130,44 @@ export class TargetManager {
     }
 
     this.totalScheduled = this.spawnQueue.length;
+  }
+
+  public configureDynamicMode(maxConcurrent: number): void {
+    this.clearAll();
+    this.maxConcurrent = Math.max(1, maxConcurrent);
+    this.spawnQueue = [];
+    this.spawnTimerMs = 450;
+    this.spawnedCount = 0;
+    this.totalScheduled = 0;
+  }
+
+  public setMaxConcurrent(maxConcurrent: number): void {
+    this.maxConcurrent = Math.max(1, maxConcurrent);
+  }
+
+  public setDifficulty(difficulty: DifficultySetting): void {
+    this.difficulty = difficulty;
+  }
+
+  public getDifficulty(): DifficultySetting {
+    return this.difficulty;
+  }
+
+  public enqueueDynamicSpawn(req: {
+    targetId: string;
+    direction: SpawnDirection;
+    speedMultiplier: number;
+    delayMs: number;
+  }): boolean {
+    if (this.spawnQueue.length >= 4) return false;
+    this.spawnQueue.push({
+      targetId: req.targetId,
+      direction: req.direction,
+      speedMultiplier: req.speedMultiplier,
+      delayMs: req.delayMs,
+    });
+    this.totalScheduled += 1;
+    return true;
   }
 
   public getRemainingToSpawn(): number {
@@ -158,6 +200,10 @@ export class TargetManager {
     return count;
   }
 
+  public getPoolSize(): number {
+    return this.pool.length;
+  }
+
   /**
    * Explicitly spawn a target from any 360-degree origin.
    * Lower-origin spawns ('bottom', 'bottom-left', 'bottom-right') ALWAYS route upward into
@@ -179,8 +225,13 @@ export class TargetManager {
     }
 
     const rand = deterministicSeed !== undefined ? deterministicSeed : Math.random();
-    const speed =
-      (def.speedMin + (def.speedMax - def.speedMin) * rand) * speedMultiplier;
+    const speed = computeBalancedTargetSpeed({
+      speedMin: def.speedMin,
+      speedMax: def.speedMax,
+      rand,
+      groupMultiplier: speedMultiplier,
+      difficulty: this.difficulty,
+    });
     const r = def.collisionRadius;
     const w = this.world.width;
     const safeUpperMaxY = Math.min(this.world.lowerEntryReachableY, this.world.railY - 170);

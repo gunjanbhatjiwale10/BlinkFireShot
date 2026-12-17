@@ -6,19 +6,68 @@ import { TARGETS } from '../data/targets';
  * for all 33 configured targets across the 5 modes. Zero external URLs, instant load.
  */
 export function registerTargetTextures(scene: Phaser.Scene): void {
+  const size = 96;
+  const spriteCanvas = document.createElement('canvas');
+  spriteCanvas.width = size;
+  spriteCanvas.height = size;
+  const spriteCtx = spriteCanvas.getContext('2d');
+
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = size;
+  maskCanvas.height = size;
+  const maskCtx = maskCanvas.getContext('2d');
+
   for (const target of TARGETS) {
     if (scene.textures.exists(target.assetKey)) continue;
-    const size = 96;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx) continue;
 
-    ctx.save();
-    ctx.translate(size / 2, size / 2);
-    drawTargetIllustration(ctx, target.targetId);
-    ctx.restore();
+    if (spriteCtx && maskCtx) {
+      spriteCtx.clearRect(0, 0, size, size);
+      spriteCtx.save();
+      spriteCtx.translate(size / 2, size / 2);
+      drawTargetIllustration(spriteCtx, target.targetId);
+      spriteCtx.restore();
+
+      // Build opaque dark silhouette mask tracing exact vector contours
+      maskCtx.globalCompositeOperation = 'source-over';
+      maskCtx.clearRect(0, 0, size, size);
+      maskCtx.drawImage(spriteCanvas, 0, 0);
+      maskCtx.globalCompositeOperation = 'source-in';
+      maskCtx.fillStyle = '#080E1A';
+      maskCtx.fillRect(0, 0, size, size);
+      maskCtx.globalCompositeOperation = 'source-over';
+
+      // Subtle contrast aura for dark-toned targets against night/twilight skies
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, 41, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.14)';
+      ctx.fill();
+      ctx.restore();
+
+      // Crisp 8-point radial dark silhouette rim (3px contour)
+      const rimRadius = 3;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i * Math.PI) / 4;
+        ctx.drawImage(
+          maskCanvas,
+          Math.round(Math.cos(ang) * rimRadius),
+          Math.round(Math.sin(ang) * rimRadius)
+        );
+      }
+
+      // Draw crisp foreground target artwork directly over the dark silhouette contour
+      ctx.drawImage(spriteCanvas, 0, 0);
+    } else {
+      ctx.save();
+      ctx.translate(size / 2, size / 2);
+      drawTargetIllustration(ctx, target.targetId);
+      ctx.restore();
+    }
 
     scene.textures.addCanvas(target.assetKey, canvas);
   }
@@ -49,12 +98,6 @@ function drawEye(ctx: CanvasRenderingContext2D, x: number, y: number, r = 3.2): 
 }
 
 function drawTargetIllustration(ctx: CanvasRenderingContext2D, targetId: string): void {
-  // Subtle drop aura behind silhouette for readability across all 5 skies
-  ctx.beginPath();
-  ctx.arc(0, 0, 38, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-  ctx.fill();
-
   switch (targetId) {
     // ──────── HERBIVORES ────────
     case 'deer': {
@@ -178,6 +221,34 @@ function drawTargetIllustration(ctx: CanvasRenderingContext2D, targetId: string)
       drawEye(ctx, 20, 0);
       break;
     }
+    case 'cow': {
+      ctx.beginPath();
+      ctx.ellipse(-6, 8, 24, 16, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#F8FAFC');
+      // Dairy spots
+      ctx.fillStyle = '#1E293B';
+      [[-14, 6], [-2, 14], [-6, -2]].forEach(([sx, sy]) => {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // Horns
+      ctx.strokeStyle = '#FDE68A';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(10, -14); ctx.lineTo(6, -22);
+      ctx.moveTo(22, -14); ctx.lineTo(26, -22);
+      ctx.stroke();
+      // Head + pink muzzle
+      ctx.beginPath();
+      ctx.arc(16, -2, 13, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#F8FAFC');
+      ctx.beginPath();
+      ctx.ellipse(22, 4, 8, 6, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#FDA4AF', '#111827', 2);
+      drawEye(ctx, 17, -6);
+      break;
+    }
 
     // ──────── CARNIVORES ────────
     case 'lion': {
@@ -272,6 +343,26 @@ function drawTargetIllustration(ctx: CanvasRenderingContext2D, targetId: string)
       ctx.beginPath(); ctx.moveTo(25, -5); ctx.lineTo(36, 0); ctx.lineTo(25, 4); ctx.closePath();
       strokeAndFill(ctx, '#FACC15');
       drawEye(ctx, 19, -6, 2.8);
+      break;
+    }
+    case 'shark': {
+      // Dorsal & tail fins
+      ctx.beginPath();
+      ctx.moveTo(-4, -8); ctx.lineTo(-10, -28); ctx.lineTo(8, -10); ctx.closePath();
+      strokeAndFill(ctx, '#475569');
+      ctx.beginPath();
+      ctx.moveTo(-26, 2); ctx.lineTo(-36, -12); ctx.lineTo(-34, 14); ctx.closePath();
+      strokeAndFill(ctx, '#475569');
+      // Torpedo body
+      ctx.beginPath();
+      ctx.ellipse(2, 2, 28, 13, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#64748B');
+      // Pale belly
+      ctx.beginPath();
+      ctx.ellipse(4, 8, 22, 6, 0, 0, Math.PI);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fill();
+      drawEye(ctx, 20, -2, 2.8);
       break;
     }
 
@@ -457,6 +548,37 @@ function drawTargetIllustration(ctx: CanvasRenderingContext2D, targetId: string)
       [[-10, -2], [8, 5], [-2, 8], [10, -6]].forEach(([px, py]) => {
         ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill();
       });
+      break;
+    }
+    case 'pumpkin': {
+      // Ribbed orange body + stem
+      ctx.beginPath();
+      ctx.roundRect(-4, -27, 8, 12, 3);
+      strokeAndFill(ctx, '#15803D', '#111827', 2.2);
+      ctx.beginPath();
+      ctx.ellipse(-12, 4, 14, 21, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#EA580C');
+      ctx.beginPath();
+      ctx.ellipse(12, 4, 14, 21, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#EA580C');
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 14, 22, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#F97316');
+      break;
+    }
+    case 'bell-pepper': {
+      ctx.beginPath();
+      ctx.roundRect(-4, -26, 8, 11, 3);
+      strokeAndFill(ctx, '#15803D', '#111827', 2.2);
+      ctx.beginPath();
+      ctx.ellipse(-9, 3, 12, 18, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#EF4444');
+      ctx.beginPath();
+      ctx.ellipse(9, 3, 12, 18, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#EF4444');
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 10, 19, 0, 0, Math.PI * 2);
+      strokeAndFill(ctx, '#F87171');
       break;
     }
     default: {
